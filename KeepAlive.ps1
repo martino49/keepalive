@@ -220,7 +220,7 @@ try {
     }
 } finally {
     Stop-KACycle $state
-    if ($script:KAMutex) { $script:KAMutex.Dispose(); $script:KAMutex = $null }
+    Release-KAMutex
     if (-not $DryRun) { Write-KASessionLog "stopped - $($state.PressCount) actions total" }
     Write-Host "KeepAlive: stopped - $($state.PressCount) input actions total."
 }

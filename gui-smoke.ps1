@@ -3,7 +3,7 @@
 # start with a tiny dry-run config, tick, stop, and assert on the log lines.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-. 'C:\Users\senior\Desktop\KeepAlive\KeepAliveEngine.ps1'
+. (Join-Path $PSScriptRoot 'KeepAliveEngine.ps1')
 
 # replicate exactly what Start-KeepAlive builds from the new inputs
 $cfg = @{

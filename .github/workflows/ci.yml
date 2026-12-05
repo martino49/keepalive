@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  engine:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse every PowerShell source
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git)\\' }
+          foreach ($f in $files) {
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+          }
+          Write-Host "parsed $($files.Count) files"
+
+      - name: Engine harness
+        shell: pwsh
+        run: .\test-engine.ps1
+
+      - name: GUI smoke harness
+        shell: pwsh
+        run: .\gui-smoke.ps1
