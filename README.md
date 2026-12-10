@@ -15,7 +15,8 @@ Planned features and their rationale: [ROADMAP.md](./ROADMAP.md).
 | Just keep my PC awake | Double-click `KeepAlive.bat` -> press **Start** |
 | Run it every time I log on | `KeepAlive.bat -AutoStart` (or tick **Start with Windows** in the GUI). The logon launch starts the engine, parks it in the tray, and survives restarts |
 | Only during work hours | `KeepAlive.bat -From 08:00 -Until 18:00 -Days mon,tue,wed,thu,fri` |
-| Keep awake for 3 hours then stop | `KeepAlive.bat -RunFor 3h` |
+| Keep awake for 3 hours then stop | `KeepAlive.bat -RunFor 3h` (warns 5 minutes before it ends) |
+| Why did my PC sleep anyway? | `KeepAlive.bat -Diagnose` |
 | Keep awake while my build runs | `KeepAlive.bat -WhileProcess node,chrome` |
 | Stop when Excel closes | `KeepAlive.bat -UntilProcessGone excel` |
 | See the plan without doing it | `KeepAlive.bat -DryRun` |
@@ -117,11 +118,12 @@ Full parameter reference:
 | `-From HH:mm` | all day | Schedule window start (overnight works) |
 | `-Until HH:mm` | all day | Schedule window end |
 | `-Days <names>` | every day | Weekday filter: `-Days mon,tue,wed` |
-| `-RunFor <dur>` | none | Stop after: `1h30m`, `90m`, `45s` |
+| `-RunFor <dur>` | none | Stop after: `1h30m`, `90m`, `45s`. Warns 5 minutes before the deadline |
 | `-RunUntil HH:mm` | none | Stop at this clock time |
 | `-BatteryMode <mode>` | `ignore` | `ignore` / `require-ac` / `pause-on-battery` |
 | `-WhileProcess <names>` | none | Run only while these processes are alive: `-WhileProcess node,chrome` (waits, then keeps awake) |
 | `-UntilProcessGone <names>` | none | Stop the run when these processes exit: `-UntilProcessGone excel` (already gone = stop now) |
+| `-Diagnose` | off | Print sleep timeouts, power requests and the plan, then exit |
 | `-AutoStart` | off | Add the Windows startup shortcut and exit (logon starts the engine) |
 | `-NoAutoStart` | off | Remove from Windows startup and exit |
 
@@ -144,8 +146,9 @@ KeepAlive.bat -DryRun                                # plan only, press nothing
 
 KeepAlive.bat -From 08:00 -Until 18:00 -Days mon,tue,wed,thu,fri   # work hours
 KeepAlive.bat -From 22:00 -Until 06:00 -BatteryMode pause-on-battery   # overnight, laptop friendly
-KeepAlive.bat -RunFor 2h                             # stop after two hours
-KeepAlive.bat -RunUntil 17:00                        # stop at 17:00
+KeepAlive.bat -RunFor 2h                             # stop after two hours (5-minute warning)
+KeepAlive.bat -RunUntil 17:00                        # stop at 17:00 (5-minute warning)
+KeepAlive.bat -Diagnose                              # sleep timeouts, power requests, advice
 
 KeepAlive.bat -WhileProcess node,chrome -PowerRequest   # keep awake while the build runs
 KeepAlive.bat -UntilProcessGone excel                 # keep awake until Excel closes
@@ -166,6 +169,9 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 ## Unattended operation
 
 - **Auto-start**: `-AutoStart` or the GUI checkbox creates a shortcut in the shell:startup folder. At logon it starts the engine automatically (with the last-used schedule from `KeepAlive.settings.json`) and parks the window in the tray - no interaction needed. It is restart-proof: every launch restores the shortcut if it goes missing, so a reboot brings KeepAlive back on its own. Set `KEEPALIVE_NO_ONBOARDING=1` in that shortcut's environment, or run once manually, to skip the first-run dialog.
+- **Wake/resume**: after sleep the engine re-claims its power request (when the battery rules still allow it) and logs the recovery, so a lid-close or forced sleep does not leave the PC unprotected.
+- **Deadlines**: `-RunFor` / `-RunUntil` runs warn 5 minutes before they end, then finish with a one-line recap (time awake, input actions, REST windows). The GUI also toasts the recap from the tray.
+- **Diagnostics**: `-Diagnose` (CLI) or the **Diagnose** button (GUI) prints the active power scheme, the sleep-after timeouts on AC and battery, and who currently holds power requests - note that `powercfg /requests` needs admin, so re-run elevated to see that part.
 - **Logging**: both frontends append to `KeepAlive.log` next to the scripts - start time, phase transitions, stop time, action counts.
 - **Single instance**: a second launch never double-taps. The GUI focuses the running window; the CLI prints "already running" and exits `2`.
 
@@ -179,7 +185,7 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 | `KeepAliveUI.ps1` | WinForms GUI (settings, live status, tray, diagnostics, persistence) |
 | `KeepAlive.ps1` | CLI with full help, validation, exit codes |
 | `KeepAliveEngine.ps1` | Shared engine: cycle state machine, power requests, idle detection, app awareness, schedule windows, battery rules, single-instance, dry-run |
-| `test-engine.ps1` | Engine test harness (50 checks, no side effects - safe to run anytime) |
+| `test-engine.ps1` | Engine test harness (67 checks, no side effects - safe to run anytime) |
 | `gui-smoke.ps1` | GUI flow smoke test |
 | `KeepAlive.log` | Session history (created at runtime; gitignored) |
 | `KeepAlive.settings.json` | GUI settings, shared with the CLI (created at runtime; gitignored) |

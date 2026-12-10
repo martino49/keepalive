@@ -12,9 +12,11 @@ README documents what the tool does today. This file documents everything that i
 | Scheduling | Time-of-day windows with overnight support, weekday filter, run-for duration, run-until clock time |
 | Power | Battery modes (ignore / require-ac / pause-on-battery), session-lock pause |
 | Triggers | Process-triggered runs: -WhileProcess waits and keeps awake while listed processes live; -UntilProcessGone stops the run when they exit |
+| Deadlines | 5-minute deadline warnings and a run-complete recap (time awake, actions, rests), with a tray toast |
+| Diagnostics | -Diagnose: active scheme, sleep-after timeouts (AC/battery), live powercfg /requests, plus the KeepAlive claim state. admin-only parts are called out |
 | Trust | Dry-run, single instance, session log, first-run onboarding, exit codes |
 | Frontends | WinForms GUI (settings, live status, diagnostics line, tray, dynamic icon), CLI with full help |
-| Ops | Auto-start shortcut (logon starts the engine, restart-safe), shared settings file, test harnesses (50 + 4 checks) |
+| Ops | Auto-start shortcut (logon starts the engine, restart-safe), wake/resume power re-claim, shared settings file, test harnesses (67 + 4 checks) |
 
 ## Planned backlog
 
@@ -22,45 +24,41 @@ README documents what the tool does today. This file documents everything that i
 
 | # | Feature | Why it matters | Batch |
 |---|---|---|---|
-| A2 | **Activity-triggered runs** - CPU above X%, or network traffic flowing | Keeps renders/downloads/ML jobs awake, stops when the machine goes quiet | 2 |
-| A3 | **System awake, display may sleep** - drop ES_DISPLAY_REQUIRED from the claim | Screen sleeps (real power saving) while the session stays alive | 2 |
-| A4 | **Status-apps mode** - short-interval taps, no power request | Key taps reset the Windows idle timer, so Teams/Slack/Outlook stay green instead of Away. Make the accidental behavior intentional | 2 |
-| A5 | **Wake/resume handling** - re-claim on resume, log the event | Policy or lid-close can still sleep the machine; the tool must recover on its own | 1 |
-| A6 | **Weekly recurring schedule** - saved Mon-Fri presets | A schedule you retype every morning is a schedule you stop using | 4 |
+| A2 | **Activity-triggered runs** - CPU above X%, or network traffic flowing | Keeps renders/downloads/ML jobs awake, stops when the machine goes quiet | 1 |
+| A3 | **System awake, display may sleep** - drop ES_DISPLAY_REQUIRED from the claim | Screen sleeps (real power saving) while the session stays alive | 1 |
+| A4 | **Status-apps mode** - short-interval taps, no power request | Key taps reset the Windows idle timer, so Teams/Slack/Outlook stay green instead of Away. Make the accidental behavior intentional | 1 |
+| A6 | **Weekly recurring schedule** - saved Mon-Fri presets | A schedule you retype every morning is a schedule you stop using | 3 |
 
 ### B. Trust and self-service
 
 | # | Feature | Why it matters | Batch |
 |---|---|---|---|
-| B1 | **`-Diagnose` mode** - sleep timeouts + `powercfg /requests` dump | Answers "why did my PC sleep anyway?" without a web search | 1 |
-| B2 | **Deadline warning + completion toast** | T-5min warning before a run window ends, then "3h 12m awake, 180 taps, 4 rests" | 1 |
-| B3 | **Insights panel** - sessions/day, awake time, taps, rest compliance from the log | Users trust tools that show their own data | 3 |
-| B4 | **Last-session recap on startup** | One line: "Yesterday: 8h 12m, 480 taps, 4 rests" | 3 |
+| B3 | **Insights panel** - sessions/day, awake time, taps, rest compliance from the log | Users trust tools that show their own data | 2 |
+| B4 | **Last-session recap on startup** | One line: "Yesterday: 8h 12m, 480 taps, 4 rests" | 2 |
 
 ### C. Workflow
 
 | # | Feature | Why it matters | Batch |
 |---|---|---|---|
-| C1 | **Profiles** - Work / Gaming / Presentation / Status-apps, one click | The settings panel answers everything; profiles answer *quickly* | 3 |
-| C2 | **Global hotkeys** - toggle + panic stop | Control without hunting the window | 3 |
-| C3 | **Compact always-on-top widget** | A phase pill you can park instead of the full window | 3 |
-| C4 | **Config import/export** | Move a schedule between machines | 4 |
-| C5 | **Jittered intervals** - randomized cadence | A machine-perfect 60.000s cadence looks mechanical | 4 |
+| C1 | **Profiles** - Work / Gaming / Presentation / Status-apps, one click | The settings panel answers everything; profiles answer *quickly* | 2 |
+| C2 | **Global hotkeys** - toggle + panic stop | Control without hunting the window | 2 |
+| C3 | **Compact always-on-top widget** | A phase pill you can park instead of the full window | 2 |
+| C4 | **Config import/export** | Move a schedule between machines | 3 |
+| C5 | **Jittered intervals** - randomized cadence | A machine-perfect 60.000s cadence looks mechanical | 3 |
 
 ### D. Platform touches
 
 | # | Feature | Why it matters | Batch |
 |---|---|---|---|
-| D1 | **Machine-type defaults** - laptop starts at pause-on-battery | Sensible first run without reading docs | 2 |
-| D2 | **Tray balloons on phase change** (opt-in, quiet default) | Awareness without the window open | 4 |
-| D3 | **Per-tap CSV export** | Auditing and proof-of-attendance debates | 4 |
+| D1 | **Machine-type defaults** - laptop starts at pause-on-battery | Sensible first run without reading docs | 1 |
+| D2 | **Tray balloons on phase change** (opt-in, quiet default) | Awareness without the window open | 3 |
+| D3 | **Per-tap CSV export** | Auditing and proof-of-attendance debates | 3 |
 
 ## Build batches
 
-1. **A5, B1, B2** - resume recovery, diagnose, deadline toasts. Covers "why did it sleep".
-2. **A2, A3, A4, D1** - activity triggers, display-sleep control, status-apps preset, machine-type defaults.
-3. **C1, C2, C3, B3, B4** - profiles, hotkeys, widget, insights, recap.
-4. **A6, C4, C5, D2, D3** - weekly schedules, config exchange, jitter, balloons, CSV.
+1. **A2, A3, A4, D1** - activity triggers, display-sleep control, status-apps preset, machine-type defaults.
+2. **C1, C2, C3, B3, B4** - profiles, hotkeys, widget, insights, recap.
+3. **A6, C4, C5, D2, D3** - weekly schedules, config exchange, jitter, balloons, CSV.
 
 ## Considered and rejected
 
