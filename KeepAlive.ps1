@@ -34,6 +34,7 @@ param(
     [string[]]$UntilProcessGone = @(),
     [switch]$AutoStart,
     [switch]$NoAutoStart,
+    [switch]$Diagnose,
     [switch]$Help
 )
 
@@ -65,6 +66,16 @@ if ($file) {
     if (-not $DryRun) { if ($file.DryRun) { $DryRun = $true } }
 }
 
+# ---- diagnose mode: print why the PC sleeps, then exit ----
+if ($Diagnose) {
+    foreach ($line in (Get-KAPowerDiagnostics -State $null)) {
+        $color = if ($line -like 'KeepAlive*') { 'Green' } else { 'Gray' }
+        Write-Host $line -ForegroundColor $color
+    }
+    if (Test-KAAlreadyRunning) { Write-Host ''; Write-Host 'KeepAlive is running right now.' -ForegroundColor DarkYellow }
+    exit 0
+}
+
 if ($Help) {
     Write-Host @'
 KeepAlive - keep your PC awake without babysitting it.
@@ -92,6 +103,7 @@ KeepAlive - keep your PC awake without babysitting it.
   -UntilProcessGone <n>  Stop when these processes exit: -UntilProcessGone excel
 -AutoStart             Add KeepAlive to Windows startup (starts on logon)
   -NoAutoStart           Remove it from Windows startup
+  -Diagnose              Print sleep timeouts, power requests and the plan
   -Help                  This text
 
 Anything not given on the command line comes from KeepAlive.settings.json
@@ -209,6 +221,19 @@ Write-Host 'KeepAlive: Ctrl+C to stop.'
 
 # ---- session lock pauses everything ----
 if (-not $DryRun) { $null = Register-KASessionEvents }
+
+# ---- wake/resume recovery: re-claim the power request after sleep ----
+if (-not $DryRun) {
+    $null = Register-KAPowerModeEvents $state {
+        param($s)
+        $r = Resume-KAAfterWake $s
+        foreach ($ev in $r.Events) {
+            $color = if ($ev -like '*re-claimed*') { 'Green' } else { 'DarkYellow' }
+            Write-Host "[$(Get-Date -Format HH:mm:ss)] $ev" -ForegroundColor $color
+            Write-KASessionLog $ev
+        }
+    }
+}
 
 # ---- hold the mutex for our lifetime (not in dry-run) ----
 if (-not $DryRun) { $null = New-KAMutex }

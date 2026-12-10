@@ -9,6 +9,9 @@
 #     (GetLastInputInfo), fullscreen apps and a process blacklist
 #   * Process-triggered runs: act only while chosen processes are alive
 #     (-WhileProcess), stop the run when others exit (-UntilProcessGone)
+#   * Wake/resume recovery: re-claims the power request after sleep
+#   * Deadline warnings and a run-complete summary; -Diagnose style power
+#     diagnostics (sleep timeouts, live powercfg /requests)
 #   * Dry-run mode: logs intended actions with zero system effect
 #   * Single-instance guard (named mutex)
 
@@ -369,6 +372,147 @@ function Register-KASessionEvents {
     }
 }
 
+# ---------------- wake / resume recovery ----------------
+# A sleep/resume cycle can drop the power request even with ES_CONTINUOUS.
+# On resume the engine re-claims it (when policy still allows) and reports
+# what it did, so the user sees recovery instead of silence.
+function Resume-KAAfterWake {
+    param($State)
+    $events = @()
+    if (-not $State) { return @{ Events = $events; Resumed = $false } }
+    $resumed = $false
+    try {
+        $Cfg = $State.Cfg
+        if ($State.Phase -eq 'ACTIVE' -and $Cfg.PowerRequest) {
+            # release first: a stale claim plus a fresh one confuses some drivers
+            Clear-KAPowerAwake -Suppress:$Cfg.DryRun
+            if (Test-KAShouldClaimPower $State) {
+                Set-KAPowerAwake -Suppress:$Cfg.DryRun
+                $resumed = $true
+                $events += if ($Cfg.DryRun) { 'dry-run: would re-claim power request after resume' } else { 'resumed from sleep - power request re-claimed' }
+            } else {
+                $events += 'resumed from sleep - power request not re-claimed (battery rules)'
+            }
+        } else {
+            $events += 'resumed from sleep'
+        }
+    } catch {
+        $events += 'resume recovery failed (kept running)'
+    }
+    return @{ Events = $events; Resumed = $resumed }
+}
+
+# Registers the power-broadcast subscription. $Handler receives the engine
+# state; frontends pass what they hold. Returns $false when the events
+# are unavailable (Server Core, restricted sessions): resume recovery then
+# falls back to the re-claim that every phase transition already performs.
+function Register-KAPowerModeEvents {
+    param($State, [scriptblock]$Handler)
+    try {
+        $null = [Microsoft.Win32.SystemEvents]::add_PowerModeChanged({
+            if ($EventArgs.Mode -ne [Microsoft.Win32.PowerModes]::Resume) { return }
+            try {
+                if ($Handler) { & $Handler $State }
+            } catch {
+                # recovery must never kill the app from inside an event stub
+            }
+        })
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# ---------------- diagnostics (B1) ----------------
+# 'Why did my PC sleep anyway?' answered without a web search. Reads the
+# active scheme, the sleep timeouts and every power request currently held,
+# then says plainly whether KeepAlive is among them.
+function Convert-KASecondsToSpan([double]$Seconds) {
+    if ($Seconds -le 0) { return 'never' }
+    $ts = [TimeSpan]::FromSeconds($Seconds)
+    if ($ts.TotalHours -ge 1) { return '{0:hh\:mm\:ss}' -f $ts }
+    return '{0:mm\:ss}' -f $ts
+}
+
+function Get-KAPowerDiagnostics {
+    param($State = $null)
+
+    $lines = @()
+    $lines += 'KeepAlive power diagnostics'
+    $lines += '==========================='
+    $src = Get-KAPowerSource
+    $lines += "Power source now: $src"
+
+    $scheme = ''
+    try {
+        $raw = & powercfg /getactivescheme 2>$null
+        if ($LASTEXITCODE -eq 0 -and $raw) { $scheme = ($raw | Out-String).Trim() }
+    } catch { }
+    $lines += if ($scheme) { "Active power scheme: $scheme" } else { 'Active power scheme: powercfg unavailable' }
+
+    # sleep-after setting (GUID is language-independent; labels get localized)
+    $sleepAc = $null; $sleepDc = $null
+    try {
+        $q = & powercfg /q SCHEME_CURRENT SUB_SLEEP 2>$null
+        if ($q) {
+            $arr = @($q)
+            $idx = -1
+            for ($i = 0; $i -lt $arr.Count; $i++) {
+                if ($arr[$i] -match '29f6c1db-86da-48c5-9fdb-f2b67b1f44da') { $idx = $i; break }
+            }
+            if ($idx -ge 0) {
+                $hex = @()
+                for ($i = $idx + 1; $i -lt $arr.Count -and $i -le $idx + 14; $i++) {
+                    if ($arr[$i] -match '([0-9a-fA-F]{2}-){4}') { break } # next setting block
+                    # Min/Max/increment/units carry no user setting; the two
+                    # 'Current ... Power Setting Index' lines do (AC first, DC second)
+                    if ($arr[$i] -match 'Minimum|Maximum|increment|units') { continue }
+                    foreach ($m in [regex]::Matches($arr[$i], '0x[0-9a-fA-F]+')) {
+                        $hex += $m.Value
+                    }
+                }
+                if ($hex.Count -ge 1 -and $hex[0] -match '^0x') { $sleepAc = [Convert]::ToInt64($hex[0].Substring(2), 16) }
+                if ($hex.Count -ge 2 -and $hex[1] -match '^0x') { $sleepDc = [Convert]::ToInt64($hex[1].Substring(2), 16) }
+            }
+        }
+    } catch { }
+    if ($null -ne $sleepAc) {
+        $lines += "Sleep after (on AC): $(Convert-KASecondsToSpan $sleepAc)"
+    } else {
+        $lines += 'Sleep after (on AC): could not read'
+    }
+    if ($null -ne $sleepDc) {
+        $lines += "Sleep after (on battery): $(Convert-KASecondsToSpan $sleepDc)"
+    } else {
+        $lines += 'Sleep after (on battery): could not read'
+    }
+
+    $reqs = ''
+    try {
+        $raw = & powercfg /requests 2>$null
+        if ($LASTEXITCODE -eq 0 -and $raw) { $reqs = ($raw | Out-String).TrimEnd() }
+    } catch { }
+    if ($reqs) {
+        $lines += 'Power requests currently held:'
+        foreach ($l in ($reqs -split "`r?`n")) { if ($l.Trim()) { $lines += "  $l" } }
+    } else {
+        # powercfg /requests needs admin: say so instead of failing silently
+        $lines += 'Power requests: this user cannot read them (needs admin).'
+        $lines += 'Re-run KeepAlive -Diagnose from an elevated prompt to see them.'
+    }
+
+    if ($State -and $State.Cfg.PowerRequest -and $State.Phase -ne 'STOPPED') {
+        $lines += "KeepAlive: holding a power request since $($State.StartedAt.ToString('HH:mm:ss')) (phase $($State.Phase))"
+    } elseif ($State) {
+        $lines += "KeepAlive: running (phase $($State.Phase)) but not holding a power request"
+    }
+    $lines += 'KeepAlive claims "system required" while ACTIVE and releases it during REST -'
+    $lines += 'so if the sleep timeout is shorter than your REST window the PC can sleep.'
+    $lines += 'If the PC still sleeps: check for Modern Standby, then look for other'
+    $lines += 'apps (browsers, players, VPNs) in the requests dump above.'
+    return $lines
+}
+
 # Power claim only when the battery mode allows it.
 function Test-KAShouldClaimPower {
     param($State)
@@ -433,6 +577,8 @@ function Initialize-KAEngine {
         StartedAt        = $null
         SuppressedSince  = $null
         LastReason       = ''
+        Rests            = 0
+        WarnedDeadline   = $false
     }
 
     # --RunFor <1h30m> -> stop this many minutes after Start.
@@ -466,6 +612,15 @@ function Stop-KACycle {
     if ($State.Cfg.PowerRequest) { Clear-KAPowerAwake -Suppress:$State.Cfg.DryRun }
 }
 
+# One-line recap of a finished run: how long it stayed awake, how much input
+# it performed, how many genuine REST windows it honoured.
+function Get-KARunSummary {
+    param($State)
+    $awake = '00:00'
+    if ($State.StartedAt) { $awake = Format-KASpan ((Get-Date) - $State.StartedAt).TotalSeconds }
+    return "Run complete: $awake awake, $($State.PressCount) actions, $($State.Rests) rests"
+}
+
 # One engine tick. Returns @{ Events = string[] } describing what happened so
 # the CLI/GUI can log. Never throws into the caller.
 function Invoke-KATick {
@@ -477,11 +632,21 @@ function Invoke-KATick {
         $now = Get-Date
         $remaining = ($State.PhaseEnd - $now).TotalSeconds
 
+        # ---- deadline warning: T-5 minutes before a run window ends ----
+        if ($State.StopAt -and -not $State.WarnedDeadline -and $State.Phase -ne 'STOPPED') {
+            $left = ($State.StopAt - $now).TotalSeconds
+            if ($left -gt 0 -and $left -le 300) {
+                $State.WarnedDeadline = $true
+                $events += "Run window ends in $(Format-KASpan $left) - finishing up"
+            }
+        }
+
         # ---- scheduled end of the whole session ----
         if ($State.StopAt -and $now -ge $State.StopAt -and $State.Phase -ne 'STOPPED') {
             Stop-KACycle $State
             $State.ScheduleEnded = $true
             $events += 'Run window ended - stopped'
+            $events += (Get-KARunSummary $State)
             return @{ Events = $events; Ended = $true }
         }
 
@@ -490,6 +655,7 @@ function Invoke-KATick {
             Stop-KACycle $State
             $State.ScheduleEnded = $true
             $events += "watched process(es) gone ($($Cfg.UntilProcessGone -join ', ')) - stopped"
+            $events += (Get-KARunSummary $State)
             return @{ Events = $events; Ended = $true }
         }
 
@@ -584,6 +750,7 @@ function Invoke-KATick {
                     $State.PhaseEnd = $now.AddMinutes([double]$Cfg.RestMinutes)
                     $State.LastPress = $null
                     $State.LastReason = ''
+                    $State.Rests++
                     if ($Cfg.PowerRequest) { Clear-KAPowerAwake -Suppress:$Cfg.DryRun }
                     $events += "REST started - $($Cfg.RestMinutes) min of zero input"
                 }

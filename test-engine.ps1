@@ -147,6 +147,55 @@ Check 'day list splits' ((Split-KADayList @('mon, tue', 'wed')).Count -eq 3)
 Check 'days trimmed' ((Split-KADayList @(' mon ') | ForEach-Object { $_ }) -eq 'mon')
 Check 'duration split' ((Split-KADayList @()).Count -eq 0)
 
+Write-Host '== tier 4: deadline, summary, resume, diagnose =='
+# deadline warning fires once, five minutes out, and names the time left
+$stD = Initialize-KAEngine -Interval 1 -ActiveMinutes 1 -RestMinutes 1 -InputMode 'none' -PowerRequest -DryRun
+Start-KACycle $stD
+$stD.StopAt = (Get-Date).AddSeconds(200)
+$outD = Invoke-KATick $stD
+Check 'deadline warning fires' (($outD.Events -join '|') -like '*Run window ends in*')
+Check 'deadline warning remembered' ($stD.WarnedDeadline)
+$outD2 = Invoke-KATick $stD
+Check 'deadline warning fires once only' (($outD2.Events -join '|') -notlike '*Run window ends in*')
+# and the run-end path adds the completion summary
+$stD.StopAt = (Get-Date).AddSeconds(-1)
+$outD3 = Invoke-KATick $stD
+Check 'completed run is summarised' (($outD3.Events -join '|') -like '*Run complete*')
+Check 'summary counts actions' (($outD3.Events -join '|') -like "*$($stD.PressCount) actions*")
+$summary = Get-KARunSummary $stD
+Check 'summary text shape' ($summary -like 'Run complete: * awake, * actions, * rests')
+
+# rest counting increments once per REST phase
+$stR = Initialize-KAEngine -Interval 1 -ActiveMinutes 0.016 -RestMinutes 0.05 -InputMode 'none' -PowerRequest -DryRun
+Start-KACycle $stR
+for ($i = 0; $i -lt 40 -and $stR.Phase -ne 'REST'; $i++) {
+    Start-Sleep -Milliseconds 300
+    [void](Invoke-KATick $stR)
+}
+Check 'a REST phase was counted' ($stR.Rests -ge 1)
+Check 'Rest count is a number' ($stR.Rests -is [int])
+
+# resume recovery (dry-run: no real power request is touched)
+$stW2 = Initialize-KAEngine -Interval 1 -ActiveMinutes 1 -RestMinutes 1 -InputMode 'power' -PowerRequest -DryRun
+Start-KACycle $stW2
+$r = Resume-KAAfterWake $stW2
+Check 'resume re-claims (dry-run)' (($r.Events -join '|') -like '*dry-run: would re-claim power request after resume*')
+Check 'resume reports re-claimed' ($r.Resumed -eq $true)
+$stW3 = Initialize-KAEngine -Interval 1 -ActiveMinutes 1 -RestMinutes 1 -InputMode 'key'
+Start-KACycle $stW3
+$r3 = Resume-KAAfterWake $stW3
+Check 'resume without power request is quiet' (($r3.Events -join '|') -eq 'resumed from sleep')
+Check 'resume reports no re-claim' ($r3.Resumed -eq $false)
+
+# diagnostics: shape of the report, with and without a live state
+$diag = Get-KAPowerDiagnostics -State $null
+Check 'diagnostics header' ($diag[0] -like 'KeepAlive power diagnostics*')
+Check 'diagnostics has power source' (($diag -join '|') -like '*Power source now: *')
+Check 'diagnostics has sleep timeouts' (($diag -join '|') -like '*Sleep after (on AC): *')
+Check 'diagnostics has requests dump' (($diag -join '|') -like '*Power requests*')
+$diag2 = Get-KAPowerDiagnostics -State $stW2
+Check 'diagnostics sees a live claim' (($diag2 -join '|') -like '*holding a power request since*')
+
 Write-Host '== tier 3: process triggers =='
 Check 'process list splits' ((Split-KAProcessList @('node, chrome', 'excel')).Count -eq 3)
 Check 'process list trims' ((Split-KAProcessList @(' node ') | ForEach-Object { $_ }) -eq 'node')

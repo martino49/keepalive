@@ -254,6 +254,19 @@ $btnTest.BackColor = $C_FIELD; $btnTest.ForeColor = $C_TEXT
 $btnTest.Font = New-Object System.Drawing.Font('Segoe UI', 8)
 $btnTest.Parent = $grpSettings
 
+$btnDiagnose = New-Object System.Windows.Forms.Button
+$btnDiagnose.Left = 286; $btnDiagnose.Top = 252; $btnDiagnose.Width = 110; $btnDiagnose.Height = 24
+$btnDiagnose.Text = 'Diagnose'
+$btnDiagnose.FlatStyle = 'Flat'; $btnDiagnose.FlatAppearance.BorderSize = 0
+$btnDiagnose.BackColor = $C_FIELD; $btnDiagnose.ForeColor = $C_TEXT
+$btnDiagnose.Font = New-Object System.Drawing.Font('Segoe UI', 8)
+$btnDiagnose.Parent = $grpSettings
+
+$btnDiagnose.Add_Click({
+    $report = Get-KAPowerDiagnostics -State $script:State
+    [System.Windows.Forms.MessageBox]::Show(($report -join [Environment]::NewLine), 'KeepAlive diagnostics', 'OK', 'Information') | Out-Null
+})
+
 # row 5: checkboxes
 $chkPower = New-Object System.Windows.Forms.CheckBox
 $chkPower.Left = 118; $chkPower.Top = 282; $chkPower.Width = 150
@@ -534,6 +547,19 @@ $timer.Add_Tick({
     $out = Invoke-KATick $script:State
     foreach ($ev in $out.Events) { Write-Log $ev }
 
+    # a finished run window stops the cycle and toasts the summary
+    if ($out.Ended) {
+        $summary = @($out.Events | Where-Object { $_ -like 'Run complete*' } | Select-Object -Last 1)
+        Stop-KeepAlive
+        if ($summary.Count) {
+            try {
+                $null = $tray.ShowBalloonTip(6000, 'KeepAlive', $summary[0], 'Info')
+            } catch {
+                # a failed balloon must never break the timer
+            }
+        }
+    }
+
     $remaining = ($script:State.PhaseEnd - (Get-Date)).TotalSeconds
     $script:lblCountdown.Text = (Format-KASpan $remaining)
     $script:lblTaps.Text = "$($script:State.PressCount)"
@@ -677,6 +703,12 @@ function Start-KeepAlive {
     if (-not $chkDryRun.Checked) {
         $script:Mutex = New-KAMutex
         $null = Register-KASessionEvents
+        # wake/resume recovery: re-claim the power request after sleep
+        $null = Register-KAPowerModeEvents $script:State {
+            param($s)
+            $r = Resume-KAAfterWake $s
+            foreach ($ev in $r.Events) { Write-Log $ev }
+        }
     }
 
     Start-KACycle $script:State
