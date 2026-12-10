@@ -11,9 +11,10 @@ README documents what the tool does today. This file documents everything that i
 | Intelligence | Idle detection (GetLastInputInfo), process no-tap list, fullscreen pause |
 | Scheduling | Time-of-day windows with overnight support, weekday filter, run-for duration, run-until clock time |
 | Power | Battery modes (ignore / require-ac / pause-on-battery), session-lock pause |
+| Triggers | Process-triggered runs: -WhileProcess waits and keeps awake while listed processes live; -UntilProcessGone stops the run when they exit |
 | Trust | Dry-run, single instance, session log, first-run onboarding, exit codes |
 | Frontends | WinForms GUI (settings, live status, diagnostics line, tray, dynamic icon), CLI with full help |
-| Ops | Auto-start shortcut, shared settings file, test harnesses (36 + 4 checks) |
+| Ops | Auto-start shortcut (logon starts the engine, restart-safe), shared settings file, test harnesses (50 + 4 checks) |
 
 ## Planned backlog
 
@@ -21,7 +22,6 @@ README documents what the tool does today. This file documents everything that i
 
 | # | Feature | Why it matters | Batch |
 |---|---|---|---|
-| A1 | **Process-triggered runs** - `-WhileProcess node,chrome` / `-UntilProcessGone excel` | "Keep awake while my build runs" / "stop when Excel closes" - the long-task babysitting case | 1 |
 | A2 | **Activity-triggered runs** - CPU above X%, or network traffic flowing | Keeps renders/downloads/ML jobs awake, stops when the machine goes quiet | 2 |
 | A3 | **System awake, display may sleep** - drop ES_DISPLAY_REQUIRED from the claim | Screen sleeps (real power saving) while the session stays alive | 2 |
 | A4 | **Status-apps mode** - short-interval taps, no power request | Key taps reset the Windows idle timer, so Teams/Slack/Outlook stay green instead of Away. Make the accidental behavior intentional | 2 |
@@ -57,7 +57,7 @@ README documents what the tool does today. This file documents everything that i
 
 ## Build batches
 
-1. **A1, A5, B1, B2** - process triggers, resume recovery, diagnose, deadline toasts. Covers "long tasks" and "why did it sleep".
+1. **A5, B1, B2** - resume recovery, diagnose, deadline toasts. Covers "why did it sleep".
 2. **A2, A3, A4, D1** - activity triggers, display-sleep control, status-apps preset, machine-type defaults.
 3. **C1, C2, C3, B3, B4** - profiles, hotkeys, widget, insights, recap.
 4. **A6, C4, C5, D2, D3** - weekly schedules, config exchange, jitter, balloons, CSV.

@@ -13,9 +13,11 @@ Planned features and their rationale: [ROADMAP.md](./ROADMAP.md).
 | I want to... | Do this |
 |---|---|
 | Just keep my PC awake | Double-click `KeepAlive.bat` -> press **Start** |
-| Run it every time I log on | `KeepAlive.bat -AutoStart` (or tick **Start with Windows** in the GUI) |
+| Run it every time I log on | `KeepAlive.bat -AutoStart` (or tick **Start with Windows** in the GUI). The logon launch starts the engine, parks it in the tray, and survives restarts |
 | Only during work hours | `KeepAlive.bat -From 08:00 -Until 18:00 -Days mon,tue,wed,thu,fri` |
 | Keep awake for 3 hours then stop | `KeepAlive.bat -RunFor 3h` |
+| Keep awake while my build runs | `KeepAlive.bat -WhileProcess node,chrome` |
+| Stop when Excel closes | `KeepAlive.bat -UntilProcessGone excel` |
 | See the plan without doing it | `KeepAlive.bat -DryRun` |
 | Never touch the keyboard | `KeepAlive.bat -InputMode mouse` or `-InputMode power` |
 | Stop | GUI **Stop** button, CLI **Ctrl+C**, or **Exit** from the tray icon |
@@ -29,7 +31,7 @@ KeepAlive runs in repeating two-phase cycles:
 | Phase | What happens |
 |---|---|
 | **ACTIVE** (default 60 min) | Keeps the machine awake: presses the chosen key (or nudges the mouse, or holds a Windows power request) every N seconds |
-| **REST** (default 2 min) | Zero input - no keyboard, no mouse, nothing. A genuine idle window |
+| **REST** (default 4 min) | Zero input - no keyboard, no mouse, nothing. A genuine idle window |
 
 Then it repeats: ACTIVE -> REST -> ACTIVE ... until you stop it (or a run window ends it).
 
@@ -55,7 +57,7 @@ Double-click `KeepAlive.bat` with **no arguments**.
 | **Action** | `key` (tap the key), `mouse` (nudge the cursor), `power` (power request only, no input), `none` (do nothing - use with power request) |
 | **Seconds** | Seconds between input actions (default 60) |
 | **Active min (0 = no rest)** | Length of the ACTIVE phase. `0` means never rest - the original behavior |
-| **Rest min** | Length of the REST phase (no input at all) |
+| **Rest min** | Length of the REST phase (no input at all, default 4) |
 | **Idle sec (0 = off)** | Only act after this much *real* idle. `120` means: if you used the keyboard or mouse in the last 2 minutes, it stays quiet. `0` disables the check |
 | **No-tap list** | Process names that pause input while foreground - e.g. `zoom, POWERPNT, teams` (comma-separated; names match process names like `zoom`, `POWERPNT`) |
 | **Sched from / Sched to** | Time window, e.g. `08:00` / `18:00`. Overnight windows work (`22:00` to `06:00`). Both empty = all day. Outside the window the status shows **WAITING** and nothing is pressed or claimed |
@@ -63,10 +65,12 @@ Double-click `KeepAlive.bat` with **no arguments**.
 | **Run for** | Stop after a duration: `1h30m`, `90m`, `45s`. Empty = run indefinitely |
 | **Run until** | Stop at a clock time: `17:00`. Empty = no clock limit |
 | **Battery** | `ignore` (default), `require-ac` (do nothing while on battery), `pause-on-battery` (keep running but pause input while on battery) |
+| **Run while** | Process names to wait for - the engine stays in **WAITING** until one of them runs, then keeps awake while they live: `node, chrome`. Empty = always run |
+| **Stop when** | Process names that end the run when they exit: `excel`. Empty = run until you stop it |
 | **Windows power request** | Also hold a power request while ACTIVE |
 | **Pause in fullscreen** | Pause input while a fullscreen app has focus (games, videos) |
 | **Dry run (log only)** | Log the intended actions and press nothing - for testing a configuration |
-| **Start with Windows** | Add/remove the startup shortcut immediately |
+| **Start with Windows** | Add/remove the startup shortcut. The logon launch starts the engine automatically and parks it in the tray. On by default; the shortcut is restored at every launch if it goes missing, so a restart never loses it |
 
 **Test key / mouse** presses your chosen input once so you can confirm it is safe before committing to a cycle.
 
@@ -103,7 +107,7 @@ Full parameter reference:
 | `-Interval <sec>` | `60` | Seconds between input actions |
 | `-Key <key>` | `Shift` | `Shift`, `Ctrl`, `Alt`, `ScrollLock` (unknown values fall back to Shift) |
 | `-ActiveMinutes <min>` | `60` | ACTIVE phase length. `0` = never rest |
-| `-RestMinutes <min>` | `2` | REST phase length (no input) |
+| `-RestMinutes <min>` | `4` | REST phase length (no input) |
 | `-InputMode <mode>` | `key` | `key` / `mouse` / `power` / `none` |
 | `-PowerRequest` | off | Hold a Windows power request while ACTIVE |
 | `-IdleThreshold <sec>` | `0` | Only act after this much real idle |
@@ -116,7 +120,9 @@ Full parameter reference:
 | `-RunFor <dur>` | none | Stop after: `1h30m`, `90m`, `45s` |
 | `-RunUntil HH:mm` | none | Stop at this clock time |
 | `-BatteryMode <mode>` | `ignore` | `ignore` / `require-ac` / `pause-on-battery` |
-| `-AutoStart` | off | Add to Windows startup and exit |
+| `-WhileProcess <names>` | none | Run only while these processes are alive: `-WhileProcess node,chrome` (waits, then keeps awake) |
+| `-UntilProcessGone <names>` | none | Stop the run when these processes exit: `-UntilProcessGone excel` (already gone = stop now) |
+| `-AutoStart` | off | Add the Windows startup shortcut and exit (logon starts the engine) |
 | `-NoAutoStart` | off | Remove from Windows startup and exit |
 
 **Default values come from `KeepAlive.settings.json`** (the file the GUI writes), so anything configured in the GUI applies to the CLI too. Explicit flags always win.
@@ -127,7 +133,7 @@ Full parameter reference:
 KeepAlive.bat -Help                          # full usage
 KeepAlive.bat                                # GUI
 
-KeepAlive.bat                               # defaults: Shift every 60s, 60/2 cycle
+KeepAlive.bat                               # defaults: Shift every 60s, 60/4 cycle
 KeepAlive.bat -ActiveMinutes 30 -RestMinutes 5        # 30 min on, 5 min idle, repeat
 KeepAlive.bat -Key Ctrl -Interval 30                  # faster Ctrl taps
 KeepAlive.bat -ActiveMinutes 0                       # never rest
@@ -140,7 +146,10 @@ KeepAlive.bat -From 08:00 -Until 18:00 -Days mon,tue,wed,thu,fri   # work hours
 KeepAlive.bat -From 22:00 -Until 06:00 -BatteryMode pause-on-battery   # overnight, laptop friendly
 KeepAlive.bat -RunFor 2h                             # stop after two hours
 KeepAlive.bat -RunUntil 17:00                        # stop at 17:00
-KeepAlive.bat -AutoStart                             # run at every logon
+
+KeepAlive.bat -WhileProcess node,chrome -PowerRequest   # keep awake while the build runs
+KeepAlive.bat -UntilProcessGone excel                 # keep awake until Excel closes
+KeepAlive.bat -AutoStart                             # start with Windows (logon starts the engine)
 KeepAlive.bat -NoAutoStart                           # stop running at logon
 ```
 
@@ -156,7 +165,7 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 
 ## Unattended operation
 
-- **Auto-start**: `-AutoStart` or the GUI checkbox creates a shortcut in the shell:startup folder. It starts the GUI (which starts with the last-used schedule); set `KEEPALIVE_NO_ONBOARDING=1` in that shortcut's environment, or run once manually, to skip the first-run dialog.
+- **Auto-start**: `-AutoStart` or the GUI checkbox creates a shortcut in the shell:startup folder. At logon it starts the engine automatically (with the last-used schedule from `KeepAlive.settings.json`) and parks the window in the tray - no interaction needed. It is restart-proof: every launch restores the shortcut if it goes missing, so a reboot brings KeepAlive back on its own. Set `KEEPALIVE_NO_ONBOARDING=1` in that shortcut's environment, or run once manually, to skip the first-run dialog.
 - **Logging**: both frontends append to `KeepAlive.log` next to the scripts - start time, phase transitions, stop time, action counts.
 - **Single instance**: a second launch never double-taps. The GUI focuses the running window; the CLI prints "already running" and exits `2`.
 
@@ -170,7 +179,7 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 | `KeepAliveUI.ps1` | WinForms GUI (settings, live status, tray, diagnostics, persistence) |
 | `KeepAlive.ps1` | CLI with full help, validation, exit codes |
 | `KeepAliveEngine.ps1` | Shared engine: cycle state machine, power requests, idle detection, app awareness, schedule windows, battery rules, single-instance, dry-run |
-| `test-engine.ps1` | Engine test harness (36 checks, no side effects - safe to run anytime) |
+| `test-engine.ps1` | Engine test harness (50 checks, no side effects - safe to run anytime) |
 | `gui-smoke.ps1` | GUI flow smoke test |
 | `KeepAlive.log` | Session history (created at runtime; gitignored) |
 | `KeepAlive.settings.json` | GUI settings, shared with the CLI (created at runtime; gitignored) |
@@ -206,6 +215,9 @@ That is the idle threshold doing its job (`Idle sec`). It only acts after N seco
 
 **My presenter app is triggering things - fix it?**
 Add the process name to the no-tap list, or tick **Pause in fullscreen**. Both pause input for that app while it has focus.
+
+**Does it come back after a restart?**
+Yes, as long as **Start with Windows** is on (the new default). The startup shortcut restarts the engine at logon with your saved settings and parks it in the tray. Nothing is pressed until that logon happens - the tool only starts when your session does.
 
 **My laptop got hot / drained.**
 Use `-BatteryMode pause-on-battery` or `require-ac`. Power requests also keep the *display* on - that is the setting's purpose, and exactly what you asked for by running the tool.
