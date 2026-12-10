@@ -1,6 +1,6 @@
 # test-engine.ps1 - dry-run harness for KeepAliveEngine.ps1 (no side effects).
 $ErrorActionPreference = 'Stop'
-. 'C:\Users\senior\Desktop\KeepAlive\KeepAliveEngine.ps1'
+. (Join-Path $PSScriptRoot 'KeepAliveEngine.ps1')
 
 $pass = 0; $fail = 0
 function Check($name, $cond) {
@@ -74,10 +74,14 @@ $out3 = Invoke-KATick $st3
 Check 'mouse dry-run logged' ($out3.Events -match 'dry-run: would nudge mouse')
 
 Write-Host '== single instance =='
-Check 'not already running at start' ((Test-KAAlreadyRunning) -eq $false)
-$m = New-KAMutex
-Check 'mutex detects the running instance' ((Test-KAAlreadyRunning) -eq $true)
-$m.Dispose()
+if (Test-KAAlreadyRunning) {
+    Write-Host "  skip - single instance checks (KeepAlive is live on this machine)"
+} else {
+    Check 'not already running at start' ((Test-KAAlreadyRunning) -eq $false)
+    $m = New-KAMutex
+    Check 'mutex detects the running instance' ((Test-KAAlreadyRunning) -eq $true)
+    $m.Dispose()
+}
 
 Write-Host '== tier 2: schedule window =='
 $sched = Test-KAInSchedule -From '00:00' -Until '23:59' -Days @() -Now (Get-Date)
@@ -142,6 +146,39 @@ Write-Host '== tier 2: day list + duration parsing =='
 Check 'day list splits' ((Split-KADayList @('mon, tue', 'wed')).Count -eq 3)
 Check 'days trimmed' ((Split-KADayList @(' mon ') | ForEach-Object { $_ }) -eq 'mon')
 Check 'duration split' ((Split-KADayList @()).Count -eq 0)
+
+Write-Host '== tier 3: process triggers =='
+Check 'process list splits' ((Split-KAProcessList @('node, chrome', 'excel')).Count -eq 3)
+Check 'process list trims' ((Split-KAProcessList @(' node ') | ForEach-Object { $_ }) -eq 'node')
+Check 'process match exact' ((Find-KAProcessMatch -Names @('node') -Running @('chrome', 'node')) -eq 'node')
+Check 'process match wildcard' ((Find-KAProcessMatch -Names @('vis*') -Running @('VisualStudio')) -eq 'VisualStudio')
+Check 'process match miss is null' ($null -eq (Find-KAProcessMatch -Names @('node') -Running @('chrome')))
+Check 'empty names never match' ($null -eq (Find-KAProcessMatch -Names @('') -Running @('node')))
+Check 'empty list never runs' ((Test-KAProcessRunning @()) -eq $false)
+Check 'detects this very session' (Test-KAProcessRunning @('pwsh*', 'powershell*'))
+
+# -WhileProcess: gate the run on a live process (ping lives ~24s, we kill it early)
+$probe = Start-Process -FilePath 'ping' -ArgumentList '127.0.0.1', '-n', '25' -WindowStyle Hidden -PassThru
+$stW = Initialize-KAEngine -Interval 1 -ActiveMinutes 1 -RestMinutes 1 -InputMode 'none' -PowerRequest -DryRun -WhileProcess 'ping'
+Check 'while-trigger parsed into config' (@($stW.Cfg.WhileProcess) -eq 'ping')
+Start-KACycle $stW
+Start-Sleep -Milliseconds 400
+[void](Invoke-KATick $stW)
+Check 'acts while the trigger process runs' ($stW.Phase -eq 'ACTIVE')
+Stop-Process -Id $probe.Id -Force
+Start-Sleep -Milliseconds 400
+$outW = Invoke-KATick $stW
+Check 'waits when the trigger process exits' ($stW.Phase -eq 'WAITING')
+Check 'waiting is reported' (($outW.Events -join '|') -like '*waiting for process*')
+
+# -UntilProcessGone: watchers gone = the run is over
+$stU = Initialize-KAEngine -Interval 1 -ActiveMinutes 1 -RestMinutes 1 -InputMode 'none' -PowerRequest -DryRun -UntilProcessGone 'ping'
+Check 'until-gone parsed into config' (@($stU.Cfg.UntilProcessGone) -eq 'ping')
+Start-KACycle $stU
+$outU = Invoke-KATick $stU
+Check 'stops when the watched process is gone' ($stU.Phase -eq 'STOPPED')
+Check 'stop reports Ended' ($outU.Ended -eq $true)
+Check 'stop names the process' (($outU.Events -join '|') -like '*watched process(es) gone (ping)*')
 
 Write-Host "RESULT: $pass passed, $fail failed"
 if ($fail -gt 0) { exit 1 }

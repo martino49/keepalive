@@ -3,15 +3,16 @@
 # start with a tiny dry-run config, tick, stop, and assert on the log lines.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-. 'C:\Users\senior\Desktop\KeepAlive\KeepAliveEngine.ps1'
+. (Join-Path $PSScriptRoot 'KeepAliveEngine.ps1')
 
 # replicate exactly what Start-KeepAlive builds from the new inputs
 $cfg = @{
     Interval = 1; Active = 0.05; Rest = 0.05; IdleThreshold = 0
     Key = 'Shift'; InputMode = 'key'
     Blacklist = @(); PowerRequest = $false; RespectFullscreen = $false
+    WhileProcess = @(); UntilProcessGone = @()
 }
-$state = Initialize-KAEngine -Key $cfg.Key -Interval $cfg.Interval -ActiveMinutes $cfg.Active -RestMinutes $cfg.Rest -InputMode $cfg.InputMode -PowerRequest:$false -IdleThreshold 0 -BlackList @() -DryRun:$true
+$state = Initialize-KAEngine -Key $cfg.Key -Interval $cfg.Interval -ActiveMinutes $cfg.Active -RestMinutes $cfg.Rest -InputMode $cfg.InputMode -PowerRequest:$false -IdleThreshold 0 -BlackList @() -DryRun:$true -WhileProcess @() -UntilProcessGone @()
 Start-KACycle $state
 $events = @()
 for ($i = 0; $i -lt 12; $i++) {

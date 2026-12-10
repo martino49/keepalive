@@ -7,13 +7,15 @@
 # Usage: KeepAlive.bat -Interval 30 -Key Ctrl -ActiveMinutes 45 -RestMinutes 2
 #        KeepAlive.bat -InputMode mouse -PowerRequest
 #        KeepAlive.bat -IdleThreshold 120 -BlackList zoom,teams
+#        KeepAlive.bat -WhileProcess node,chrome  # keep awake while they run
+#        KeepAlive.bat -UntilProcessGone excel    # stop when it exits
 #        KeepAlive.bat -DryRun        # plan only, press nothing
 
 param(
     [double]$Interval = 60,
     [string]$Key = 'Shift',
     [double]$ActiveMinutes = 60,
-    [double]$RestMinutes = 2,
+    [double]$RestMinutes = 4,
     [ValidateSet('key', 'mouse', 'power', 'none')]
     [string]$InputMode = 'key',
     [switch]$PowerRequest,
@@ -28,6 +30,8 @@ param(
     [string]$RunUntil = '',
     [ValidateSet('ignore', 'require-ac', 'pause-on-battery')]
     [string]$BatteryMode = 'ignore',
+    [string[]]$WhileProcess = @(),
+    [string[]]$UntilProcessGone = @(),
     [switch]$AutoStart,
     [switch]$NoAutoStart,
     [switch]$Help
@@ -56,6 +60,8 @@ if ($file) {
     if (-not $PSBoundParameters.ContainsKey('BatteryMode'))  { $BatteryMode = "$($file.BatteryMode)" }
     if (-not $PSBoundParameters.ContainsKey('PowerRequest')) { if ($file.PowerRequest) { $PowerRequest = $true } }
     if (-not $PSBoundParameters.ContainsKey('RespectFullscreen')) { if ($file.RespectFullscreen) { $RespectFullscreen = $true } }
+    if (-not $PSBoundParameters.ContainsKey('WhileProcess'))     { $WhileProcess = @($file.WhileProcess) }
+    if (-not $PSBoundParameters.ContainsKey('UntilProcessGone')) { $UntilProcessGone = @($file.UntilProcessGone) }
     if (-not $DryRun) { if ($file.DryRun) { $DryRun = $true } }
 }
 
@@ -66,7 +72,7 @@ KeepAlive - keep your PC awake without babysitting it.
   -Interval <sec>        Seconds between input actions (default 60)
   -Key <key>             Shift | Ctrl | Alt | ScrollLock (default Shift)
   -ActiveMinutes <min>   ACTIVE phase length; 0 = never rest (default 60)
-  -RestMinutes <min>     REST phase length, no input at all (default 2)
+-RestMinutes <min>   REST phase length, no input at all (default 4)
   -InputMode <mode>      key | mouse | power | none (default key)
   -PowerRequest          Hold a Windows power request while active
   -IdleThreshold <sec>   Only act after this much real idle (0 = off)
@@ -79,9 +85,12 @@ KeepAlive - keep your PC awake without babysitting it.
   -Days <names>          Weekday filter: -Days mon,tue,wed
   -RunFor <dur>          Stop after this long: 1h30m, 90m
   -RunUntil HH:mm        Stop at this clock time
-  -BatteryMode <mode>    ignore | require-ac | pause-on-battery
-                         (input pauses/ stops on battery; laptop friendly)
-  -AutoStart             Add KeepAlive to Windows startup (runs at logon)
+-BatteryMode <mode>    ignore | require-ac | pause-on-battery
+                          (input pauses/ stops on battery; laptop friendly)
+  -WhileProcess <names>  Run only while these processes are alive:
+                          -WhileProcess node,chrome  (waits, then keeps awake)
+  -UntilProcessGone <n>  Stop when these processes exit: -UntilProcessGone excel
+-AutoStart             Add KeepAlive to Windows startup (starts on logon)
   -NoAutoStart           Remove it from Windows startup
   -Help                  This text
 
@@ -146,6 +155,13 @@ foreach ($d in $dayNames) {
     }
 }
 
+$whileProcesses = Split-KAProcessList $WhileProcess
+$untilProcessGone  = Split-KAProcessList $UntilProcessGone
+if ($whileProcesses.Count -and $untilProcessGone.Count) {
+    $overlap = @($whileProcesses | Where-Object { $untilProcessGone -contains $_ })
+    if ($overlap.Count) { Fail "A process cannot be both a while-trigger and a stop-trigger: $($overlap -join ', ')" }
+}
+
 $state = Initialize-KAEngine `
     -Key $Key `
     -Interval $Interval `
@@ -162,7 +178,9 @@ $state = Initialize-KAEngine `
     -Days $dayNames `
     -RunFor $RunFor `
     -RunUntil $RunUntil `
-    -BatteryMode $BatteryMode
+    -BatteryMode $BatteryMode `
+    -WhileProcess $whileProcesses `
+    -UntilProcessGone $untilProcessGone
 
 # ---- report the plan ----
 $plan = "ACTIVE $ActiveMinutes min -> REST $RestMinutes min"
@@ -184,6 +202,8 @@ if ($From -and $Until) {
 }
 if ($state.StopAt) { Write-Host "KeepAlive: run window ends at $($state.StopAt.ToString('HH:mm:ss'))" }
 if ($BatteryMode -ne 'ignore') { Write-Host "KeepAlive: battery mode '$BatteryMode' (power source: $(Get-KAPowerSource))" }
+if ($whileProcesses.Count) { Write-Host "KeepAlive: waits for ($($whileProcesses -join ', ')), keeps awake while they run" }
+if ($untilProcessGone.Count) { Write-Host "KeepAlive: stops when ($($untilProcessGone -join ', ')) exits" }
 if ($DryRun) { Write-Host 'KeepAlive: DRY RUN - nothing will be pressed or claimed' }
 Write-Host 'KeepAlive: Ctrl+C to stop.'
 
@@ -194,7 +214,7 @@ if (-not $DryRun) { $null = Register-KASessionEvents }
 if (-not $DryRun) { $null = New-KAMutex }
 
 if (-not $DryRun) {
-    Write-KASessionLog "start (pid $PID): $mechanism, $plan$(if ($From -and $Until) { ", window $From-$Until$daysText" })$(if ($state.StopAt) { ", ends $($state.StopAt.ToString('HH:mm'))" })"
+    Write-KASessionLog "start (pid $PID): $mechanism, $plan$(if ($From -and $Until) { ", window $From-$Until$daysText" })$(if ($state.StopAt) { ", ends $($state.StopAt.ToString('HH:mm'))" })$(if ($whileProcesses.Count) { ", while $($whileProcesses -join ',')" })$(if ($untilProcessGone.Count) { ", until $($untilProcessGone -join ',') exits" })"
 }
 
 try {

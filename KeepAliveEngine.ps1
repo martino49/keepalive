@@ -7,6 +7,8 @@
 #   * Keep-awake via Windows power requests (SetThreadExecutionState)
 #   * Optional input taps (key or mouse) that respect real user activity
 #     (GetLastInputInfo), fullscreen apps and a process blacklist
+#   * Process-triggered runs: act only while chosen processes are alive
+#     (-WhileProcess), stop the run when others exit (-UntilProcessGone)
 #   * Dry-run mode: logs intended actions with zero system effect
 #   * Single-instance guard (named mutex)
 
@@ -222,6 +224,47 @@ function Split-KADayList {
     return $out
 }
 
+# ---------------- process triggers ----------------
+# Splits 'node,chrome' / @('node','chrome') into a clean list (same shape as Split-KADayList).
+function Split-KAProcessList {
+    param([string[]]$Names)
+    $out = @()
+    foreach ($n in @($Names)) {
+        foreach ($piece in ($n -split ',')) {
+            $p = $piece.Trim()
+            if ($p) { $out += $p }
+        }
+    }
+    return $out
+}
+
+# Pure matcher: first entry of $Running that matches any pattern in $Names
+# (wildcards allowed so 'visual*' catches 'VisualStudio'). Null when no match.
+function Find-KAProcessMatch {
+    param([string[]]$Names, [string[]]$Running)
+    foreach ($n in @($Names)) {
+        $pattern = "$n".Trim()
+        if (-not $pattern) { continue }
+        foreach ($r in @($Running)) {
+            if ($r -and $r -like $pattern) { return $r }
+        }
+    }
+    return $null
+}
+
+# True when any of $Names is running right now (process-name match).
+function Test-KAProcessRunning {
+    param([string[]]$Names)
+    $cleaned = Split-KAProcessList $Names
+    if (-not $cleaned -or @($cleaned).Count -eq 0) { return $false }
+    try {
+        $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName })
+    } catch {
+        return $false # never block ticking because detection failed
+    }
+    return [bool](Find-KAProcessMatch -Names $cleaned -Running $running)
+}
+
 # ---------------- power request ----------------
 function Set-KAPowerAwake {
     param([switch]$DisplayOnly, [switch]$AwayMode, [switch]$Suppress)
@@ -341,7 +384,7 @@ function Initialize-KAEngine {
         [string]$Key = 'Shift',
         [double]$Interval = 60,
         [double]$ActiveMinutes = 60,
-        [double]$RestMinutes = 2,
+        [double]$RestMinutes = 4,
         [ValidateSet('key', 'mouse', 'power', 'none')]
         [string]$InputMode = 'key',
         [switch]$PowerRequest,
@@ -355,7 +398,9 @@ function Initialize-KAEngine {
         [string]$RunFor = '',
         [string]$RunUntil = '',
         [ValidateSet('ignore', 'require-ac', 'pause-on-battery')]
-        [string]$BatteryMode = 'ignore'
+        [string]$BatteryMode = 'ignore',
+        [string[]]$WhileProcess = @(),
+        [string[]]$UntilProcessGone = @()
     )
 
     $state = [ordered]@{
@@ -374,6 +419,8 @@ function Initialize-KAEngine {
             Until             = $Until
             Days              = @($Days)
             BatteryMode       = $BatteryMode
+            WhileProcess      = @(Split-KAProcessList $WhileProcess)
+            UntilProcessGone  = @(Split-KAProcessList $UntilProcessGone)
         }
         StopAt           = $null
         ScheduleEnded    = $false
@@ -436,6 +483,36 @@ function Invoke-KATick {
             $State.ScheduleEnded = $true
             $events += 'Run window ended - stopped'
             return @{ Events = $events; Ended = $true }
+        }
+
+        # ---- -UntilProcessGone: watchers gone = the run is over ----
+        if ($Cfg.UntilProcessGone.Count -gt 0 -and -not (Test-KAProcessRunning $Cfg.UntilProcessGone)) {
+            Stop-KACycle $State
+            $State.ScheduleEnded = $true
+            $events += "watched process(es) gone ($($Cfg.UntilProcessGone -join ', ')) - stopped"
+            return @{ Events = $events; Ended = $true }
+        }
+
+        # ---- -WhileProcess: gate the run on a process being alive ----
+        if ($Cfg.WhileProcess.Count -gt 0) {
+            if (-not (Test-KAProcessRunning $Cfg.WhileProcess)) {
+                if ($State.Phase -ne 'WAITING') {
+                    $State.Phase = 'WAITING'
+                    if ($Cfg.PowerRequest) { Clear-KAPowerAwake -Suppress:$Cfg.DryRun }
+                    $State.LastReason = ''
+                    $events += "waiting for process(es) $($Cfg.WhileProcess -join ', ')"
+                }
+                # while waiting: no power request, no input
+                return @{ Events = $events }
+            }
+            if ($State.Phase -eq 'WAITING') {
+                $State.Phase = 'ACTIVE'
+                $State.PhaseStart = $now
+                $State.PhaseEnd = $now.AddMinutes([Math]::Max(0.016, [double]$Cfg.ActiveMinutes))
+                $State.LastPress = $null
+                if (Test-KAShouldClaimPower $State) { Set-KAPowerAwake -Suppress:$Cfg.DryRun }
+                $events += 'trigger process detected - ACTIVE'
+            }
         }
 
         # ---- schedule window (time of day / days) ----
@@ -566,9 +643,11 @@ function Enable-KAAutoStart {
     try {
         $shell = New-Object -ComObject WScript.Shell
         $lnk = $shell.CreateShortcut((Get-KAStartupShortcutPath))
-        $lnk.TargetPath = "$env:WINDIR\System32\cmd.exe"
-        # /c start with the empty title keeps a console flashless batch launch
-        $lnk.Arguments = '/c ""' + '"' + (Join-Path $script:KARoot 'KeepAlive.bat') + '""'
+        # Logon must start the engine, not just open a window: launch the GUI
+        # with -StartOnLaunch so it starts, parks itself in the tray and keeps
+        # the PC awake. -WindowStyle Hidden avoids the console flash.
+        $lnk.TargetPath = 'powershell.exe'
+        $lnk.Arguments = '-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $script:KARoot 'KeepAliveUI.ps1') + '" -StartOnLaunch'
         $lnk.WorkingDirectory = $script:KARoot
         $lnk.Description = 'KeepAlive - keep this PC awake'
         $lnk.Save()

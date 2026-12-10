@@ -5,7 +5,15 @@
 #             real-idle detection, an app no-tap list and fullscreen awareness
 #   REST    : zero input (no keyboard, no mouse, nothing)
 #
+#   Process triggers: "Run while" waits for the listed processes and keeps
+#   awake while they run; "Stop when" ends the run when they exit.
+#
 # Settings persist to KeepAlive.settings.json next to this script.
+
+param(
+    # set by the startup shortcut so a logon quietly starts the engine
+    [switch]$StartOnLaunch
+)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -57,6 +65,9 @@ function Load-Settings {
                 RunFor = "$($j.RunFor)"
                 RunUntil = "$($j.RunUntil)"
                 BatteryMode = "$($j.BatteryMode)"
+                WhileProcess = @($j.WhileProcess)
+                UntilProcessGone = @($j.UntilProcessGone)
+                AutoStart = [bool]$j.AutoStart
             }
         }
     } catch {
@@ -67,7 +78,7 @@ function Load-Settings {
         InputMode = 'key'
         Interval = 60
         Active = 60
-        Rest = 2
+        Rest = 4
         IdleThreshold = 0
         Blacklist = @()
         PowerRequest = $false
@@ -78,6 +89,9 @@ function Load-Settings {
         RunFor = ''
         RunUntil = ''
         BatteryMode = 'ignore'
+        WhileProcess = @()
+        UntilProcessGone = @()
+        AutoStart = $true
     }
 }
 
@@ -100,6 +114,8 @@ function Save-Settings {
             RunFor            = $txtRunFor.Text.Trim()
             RunUntil          = $txtRunUntil.Text.Trim()
             BatteryMode       = $cmbBattery.SelectedItem.ToString()
+            WhileProcess      = @($txtWhileProcess.Text.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            UntilProcessGone  = @($txtUntilExit.Text.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         } | ConvertTo-Json | Set-Content -Path $script:SettingsFile -Encoding ASCII
     } catch {
         # persistence is a convenience, never a failure
@@ -117,8 +133,8 @@ function Write-Log([string]$Line) {
 # ---------------- window ----------------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'KeepAlive'
-$form.Size = New-Object System.Drawing.Size(470, 880)
-$form.MinimumSize = New-Object System.Drawing.Size(470, 880)
+$form.Size = New-Object System.Drawing.Size(470, 924)
+$form.MinimumSize = New-Object System.Drawing.Size(470, 924)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
@@ -146,7 +162,7 @@ $hdrSub.Parent = $form
 # --- settings group ---
 $grpSettings = New-Object System.Windows.Forms.GroupBox
 $grpSettings.Text = 'Settings'
-$grpSettings.Left = 22; $grpSettings.Top = 68; $grpSettings.Width = 410; $grpSettings.Height = 352
+$grpSettings.Left = 22; $grpSettings.Top = 68; $grpSettings.Width = 410; $grpSettings.Height = 396
 $grpSettings.ForeColor = $C_MUTED
 $grpSettings.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
 $grpSettings.Parent = $form
@@ -263,12 +279,24 @@ $chkAutoStart = New-Object System.Windows.Forms.CheckBox
 $chkAutoStart.Left = 286; $chkAutoStart.Top = 308; $chkAutoStart.Width = 130
 $chkAutoStart.Text = 'Start with Windows'
 $chkAutoStart.ForeColor = $C_MUTED
-$chkAutoStart.Checked = (Test-KAAutoStartEnabled)
+$chkAutoStart.Checked = [bool]$saved.AutoStart
 $chkAutoStart.Parent = $grpSettings
+
+# A restart must not lose autostart: restore a missing shortcut right away
+# (idempotent, and honors the user's own choice if they unchecked the box).
+if ($chkAutoStart.Checked -and -not (Test-KAAutoStartEnabled)) {
+    $null = Enable-KAAutoStart
+}
+
+# row 9: process triggers (run while / stop when exit)
+$txtWhileProcess = New-KATextBox $grpSettings 118 352 110 ($saved.WhileProcess -join ', ')
+Add-RowLabel $grpSettings 'Run while' 355 18 60 | Out-Null
+$txtUntilExit = New-KATextBox $grpSettings 286 352 110 ($saved.UntilProcessGone -join ', ')
+Add-RowLabel $grpSettings 'Stop when' 355 232 50 | Out-Null
 
 $hint = New-Object System.Windows.Forms.Label
 $hint.Text = 'Only acts after real idle; pauses for listed apps and fullscreen windows.' + [Environment]::NewLine + 'Dry run plans the schedule without touching anything.'
-$hint.Left = 118; $hint.Top = 332; $hint.Width = 280; $hint.Height = 32
+$hint.Left = 118; $hint.Top = 382; $hint.Width = 280; $hint.Height = 32
 $hint.Font = New-Object System.Drawing.Font('Segoe UI', 8)
 $hint.ForeColor = $C_FAINT
 $hint.Parent = $grpSettings
@@ -276,7 +304,7 @@ $hint.Parent = $grpSettings
 # --- presets group ---
 $grpPresets = New-Object System.Windows.Forms.GroupBox
 $grpPresets.Text = 'Presets'
-$grpPresets.Left = 22; $grpPresets.Top = 425; $grpPresets.Width = 410; $grpPresets.Height = 56
+$grpPresets.Left = 22; $grpPresets.Top = 469; $grpPresets.Width = 410; $grpPresets.Height = 56
 $grpPresets.ForeColor = $C_MUTED
 $grpPresets.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
 $grpPresets.Parent = $form
@@ -320,7 +348,7 @@ $btnPresetNever.Parent = $grpPresets
 # --- status group ---
 $grpStatus = New-Object System.Windows.Forms.GroupBox
 $grpStatus.Text = 'Status'
-$grpStatus.Left = 22; $grpStatus.Top = 490; $grpStatus.Width = 410; $grpStatus.Height = 212
+$grpStatus.Left = 22; $grpStatus.Top = 534; $grpStatus.Width = 410; $grpStatus.Height = 212
 $grpStatus.ForeColor = $C_MUTED
 $grpStatus.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
 $grpStatus.Parent = $form
@@ -430,7 +458,7 @@ Write-Log 'Idle - not started.'
 
 # --- buttons ---
 $btnStart = New-Object System.Windows.Forms.Button
-$btnStart.Left = 22; $btnStart.Top = 745; $btnStart.Width = 120; $btnStart.Height = 40
+$btnStart.Left = 22; $btnStart.Top = 789; $btnStart.Width = 120; $btnStart.Height = 40
 $btnStart.Text = 'Start'
 $btnStart.FlatStyle = 'Flat'; $btnStart.FlatAppearance.BorderSize = 0
 $btnStart.BackColor = $C_ACCENT; $btnStart.ForeColor = [System.Drawing.Color]::White
@@ -438,7 +466,7 @@ $btnStart.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
 $btnStart.Parent = $form
 
 $btnStop = New-Object System.Windows.Forms.Button
-$btnStop.Left = 152; $btnStop.Top = 745; $btnStop.Width = 120; $btnStop.Height = 40
+$btnStop.Left = 152; $btnStop.Top = 789; $btnStop.Width = 120; $btnStop.Height = 40
 $btnStop.Text = 'Stop'
 $btnStop.Enabled = $false
 $btnStop.FlatStyle = 'Flat'; $btnStop.FlatAppearance.BorderSize = 1
@@ -448,7 +476,7 @@ $btnStop.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
 $btnStop.Parent = $form
 
 $btnHide = New-Object System.Windows.Forms.Button
-$btnHide.Left = 282; $btnHide.Top = 745; $btnHide.Width = 150; $btnHide.Height = 40
+$btnHide.Left = 282; $btnHide.Top = 789; $btnHide.Width = 150; $btnHide.Height = 40
 $btnHide.Text = 'Hide to tray'
 $btnHide.FlatStyle = 'Flat'; $btnHide.FlatAppearance.BorderSize = 1
 $btnHide.FlatAppearance.BorderColor = $C_MUTED
@@ -457,7 +485,7 @@ $btnHide.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
 $btnHide.Parent = $form
 
 $lblFooter = New-Object System.Windows.Forms.Label
-$lblFooter.Left = 22; $lblFooter.Top = 795; $lblFooter.Width = 410; $lblFooter.Height = 30
+$lblFooter.Left = 22; $lblFooter.Top = 839; $lblFooter.Width = 410; $lblFooter.Height = 30
 $lblFooter.Text = 'Hidden to the tray it leaves the taskbar and Alt-Tab. Restore with the tray icon; exit from its menu or press Stop.'
 $lblFooter.Font = New-Object System.Drawing.Font('Segoe UI', 8)
 $lblFooter.ForeColor = $C_FAINT
@@ -546,6 +574,11 @@ $timer.Add_Tick({
         $script:lblPhase.ForeColor = $C_AMBER
         $tray.Icon = $script:IconRest
         $tray.Text = 'KeepAlive - waiting for schedule window'
+    } elseif ($script:State.Phase -eq 'WAITING') {
+        $script:lblPhase.Text = 'WAITING'
+        $script:lblPhase.ForeColor = $C_AMBER
+        $tray.Icon = $script:IconRest
+        $tray.Text = "KeepAlive - waiting for $($script:State.Cfg.WhileProcess -join ', ')"
     }
 })
 
@@ -593,6 +626,12 @@ function Read-KAInputs {
             Warn "Day '$d' must be mon..sun."; return $null
         }
     }
+    $whileProcess = @($txtWhileProcess.Text.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $untilExit = @($txtUntilExit.Text.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $overlap = @($whileProcess | Where-Object { $untilExit -contains $_ })
+    if ($overlap.Count) {
+        Warn "A process cannot be both a while-trigger and a stop-trigger: $($overlap -join ', ')."; return $null
+    }
     return @{
         Interval = $interval; Active = $active; Rest = $rest; IdleThreshold = $idle
         Key = $cmbKey.SelectedItem.ToString()
@@ -603,6 +642,7 @@ function Read-KAInputs {
         From = $from; Until = $until; Days = $days
         RunFor = $runFor; RunUntil = $runUntil
         BatteryMode = $cmbBattery.SelectedItem.ToString()
+        WhileProcess = $whileProcess; UntilProcessGone = $untilExit
     }
 }
 
@@ -630,7 +670,9 @@ function Start-KeepAlive {
         -Days $cfg.Days `
         -RunFor $cfg.RunFor `
         -RunUntil $cfg.RunUntil `
-        -BatteryMode $cfg.BatteryMode
+        -BatteryMode $cfg.BatteryMode `
+        -WhileProcess $cfg.WhileProcess `
+        -UntilProcessGone $cfg.UntilProcessGone
 
     if (-not $chkDryRun.Checked) {
         $script:Mutex = New-KAMutex
@@ -644,8 +686,10 @@ function Start-KeepAlive {
     if ($cfg.Blacklist.Count) { Write-Log "No-tap list: $($cfg.Blacklist -join ', ')" }
     if ($cfg.From -and $cfg.Until) { Write-Log "Schedule $($cfg.From)-$($cfg.Until)$(if ($cfg.Days.Count) { " on $($cfg.Days -join ', ')" })" }
     if ($script:State.StopAt) { Write-Log "Run window ends $($script:State.StopAt.ToString('HH:mm'))" }
-    if ($cfg.BatteryMode -ne 'ignore') { Write-Log "Battery mode $($cfg.BatteryMode)" }
-    if ($chkDryRun.Checked) { Write-Log 'DRY RUN - nothing is pressed or claimed' }
+if ($cfg.BatteryMode -ne 'ignore') { Write-Log "Battery mode $($cfg.BatteryMode)" }
+if ($cfg.WhileProcess.Count) { Write-Log "Waits for $($cfg.WhileProcess -join ', '), stays awake while they run" }
+if ($cfg.UntilProcessGone.Count) { Write-Log "Stops when $($cfg.UntilProcessGone -join ', ') exits" }
+if ($chkDryRun.Checked) { Write-Log 'DRY RUN - nothing is pressed or claimed' }
 
     $btnStart.Enabled = $false
     $btnStop.Enabled = $true
@@ -659,7 +703,7 @@ function Start-KeepAlive {
     } elseif (-not $wantAuto -and $haveAuto) {
         if (Disable-KAAutoStart) { Write-Log 'Removed from Windows startup' }
     }
-    foreach ($c in @($cmbKey, $cmbMode, $txtInterval, $txtActive, $txtRest, $txtIdle, $txtBlacklist, $txtFrom, $txtUntil, $txtDays, $txtRunFor, $txtRunUntil, $cmbBattery)) { $c.Enabled = $false }
+    foreach ($c in @($cmbKey, $cmbMode, $txtInterval, $txtActive, $txtRest, $txtIdle, $txtBlacklist, $txtFrom, $txtUntil, $txtDays, $txtRunFor, $txtRunUntil, $cmbBattery, $txtWhileProcess, $txtUntilExit)) { $c.Enabled = $false }
     Save-Settings
     $tray.Text = 'KeepAlive - ACTIVE'
     $timer.Start()
@@ -681,7 +725,7 @@ function Stop-KeepAlive {
     $btnStart.Enabled = $true
     $btnStop.Enabled = $false
     $btnTest.Enabled = $true
-    foreach ($c in @($cmbKey, $cmbMode, $txtInterval, $txtActive, $txtRest, $txtIdle, $txtBlacklist, $txtFrom, $txtUntil, $txtDays, $txtRunFor, $txtRunUntil, $cmbBattery)) { $c.Enabled = $true }
+    foreach ($c in @($cmbKey, $cmbMode, $txtInterval, $txtActive, $txtRest, $txtIdle, $txtBlacklist, $txtFrom, $txtUntil, $txtDays, $txtRunFor, $txtRunUntil, $cmbBattery, $txtWhileProcess, $txtUntilExit)) { $c.Enabled = $true }
     $tray.Text = 'KeepAlive - stopped'
     $tray.Icon = $script:IconStopped
     $script:State = $null
@@ -703,6 +747,17 @@ $form.Add_Shown({
     } catch {
         # onboarding must never break the window
     }
+
+    # startup shortcut: start the engine and park in the tray (logon quietness)
+    if ($StartOnLaunch) {
+        Start-KeepAlive
+        Hide-KAToTray
+        try {
+            $null = $tray.ShowBalloonTip(3000, 'KeepAlive', 'Started with Windows - keeping this PC awake.', 'Info')
+        } catch {
+            # a failed balloon must never break the window
+        }
+    }
 })
 
 $btnStart.Add_Click({ Start-KeepAlive })
@@ -711,7 +766,7 @@ $trayToggle.Add_Click({ if ($script:State) { Stop-KeepAlive } else { Start-KeepA
 
 # --- clear log + always on top (between status panel and main buttons) ---
 $btnClearLog = New-Object System.Windows.Forms.Button
-$btnClearLog.Left = 22; $btnClearLog.Top = 712; $btnClearLog.Width = 95; $btnClearLog.Height = 26
+$btnClearLog.Left = 22; $btnClearLog.Top = 756; $btnClearLog.Width = 95; $btnClearLog.Height = 26
 $btnClearLog.Text = 'Clear log'
 $btnClearLog.FlatStyle = 'Flat'; $btnClearLog.FlatAppearance.BorderSize = 1
 $btnClearLog.FlatAppearance.BorderColor = $C_MUTED
@@ -720,7 +775,7 @@ $btnClearLog.Font = New-Object System.Drawing.Font('Segoe UI', 8)
 $btnClearLog.Parent = $form
 
 $chkAlwaysOnTop = New-Object System.Windows.Forms.CheckBox
-$chkAlwaysOnTop.Left = 140; $chkAlwaysOnTop.Top = 716; $chkAlwaysOnTop.Width = 110
+$chkAlwaysOnTop.Left = 140; $chkAlwaysOnTop.Top = 760; $chkAlwaysOnTop.Width = 110
 $chkAlwaysOnTop.Text = 'Always on top'
 $chkAlwaysOnTop.ForeColor = $C_MUTED
 $chkAlwaysOnTop.Parent = $form
@@ -766,6 +821,8 @@ function Apply-KAPreset {
     $txtRunFor.Text = $P.RunFor
     $txtRunUntil.Text = $P.RunUntil
     $cmbBattery.SelectedItem = $P.BatteryMode
+    $txtWhileProcess.Text = ($P.WhileProcess -join ', ')
+    $txtUntilExit.Text = ($P.UntilProcessGone -join ', ')
 }
 
 $btnPresetWork.Add_Click({
