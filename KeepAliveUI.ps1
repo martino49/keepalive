@@ -744,7 +744,10 @@ if ($chkDryRun.Checked) { Write-Log 'DRY RUN - nothing is pressed or claimed' }
 
 function Stop-KeepAlive {
     if ($script:State) { Stop-KACycle $script:State }
-    if ($script:Mutex) { $script:Mutex.Dispose(); $script:Mutex = $null }
+    # New-KAMutex also stored the same object as $script:KAMutex in the engine,
+    # so Release-KAMutex releases it properly (Dispose alone would not).
+    Release-KAMutex
+    $script:Mutex = $null
     $timer.Stop()
 
     $script:lblPhase.Text = 'STOPPED'
@@ -903,7 +906,8 @@ $form.Add_FormClosing({
         Hide-KAToTray
         $tray.ShowBalloonTip(3000, 'KeepAlive', 'Still running in the tray. Right-click the icon to exit.', 'Info')
     } else {
-        if ($script:Mutex) { $script:Mutex.Dispose(); $script:Mutex = $null }
+        Release-KAMutex
+        $script:Mutex = $null
         $tray.Visible = $false
     }
 })
@@ -912,5 +916,6 @@ $form.Add_FormClosing({
 # the form, which would end the script and kill the process - and the tray
 # icon with it. Run keeps pumping messages while the form stays hidden.
 [void][System.Windows.Forms.Application]::Run($form)
-if ($script:Mutex) { $script:Mutex.Dispose(); $script:Mutex = $null }
+if ($script:Mutex) { Release-KAMutex; $script:Mutex = $null }
+
 $timer.Stop()

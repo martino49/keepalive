@@ -923,6 +923,17 @@ function New-KAMutex {
     }
 }
 
+function Release-KAMutex {
+    # Dispose() alone does NOT release an owned named mutex: the object stays
+    # held until the process exits. Call ReleaseMutex() first so a restart in
+    # the same session does not see a phantom "already running".
+    if ($script:KAMutex) {
+        try { $script:KAMutex.ReleaseMutex() } catch { }
+        try { $script:KAMutex.Dispose() } catch { }
+        $script:KAMutex = $null
+    }
+}
+
 function Test-KAAlreadyRunning {
     try {
         $createdNew = $false
