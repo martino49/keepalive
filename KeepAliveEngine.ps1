@@ -871,11 +871,11 @@ function Enable-KAAutoStart {
     try {
         $shell = New-Object -ComObject WScript.Shell
         $lnk = $shell.CreateShortcut((Get-KAStartupShortcutPath))
-        # Logon must start the engine, not just open a window: launch the GUI
-        # with -StartOnLaunch so it starts, parks itself in the tray and keeps
-        # the PC awake. -WindowStyle Hidden avoids the console flash.
-        $lnk.TargetPath = 'powershell.exe'
-        $lnk.Arguments = '-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $script:KARoot 'KeepAliveUI.ps1') + '" -StartOnLaunch'
+        # Logon must start the engine, not just open a window. Route through
+        # the .vbs (wscript, hidden, exits instantly) so no console window
+        # lingers at logon; -StartOnLaunch starts the cycle and parks the tray.
+        $lnk.TargetPath = 'wscript.exe'
+        $lnk.Arguments = '"' + (Join-Path $script:KARoot 'KeepAlive.vbs') + '" -StartOnLaunch'
         $lnk.WorkingDirectory = $script:KARoot
         $lnk.Description = 'KeepAlive - keep this PC awake'
         $lnk.Save()

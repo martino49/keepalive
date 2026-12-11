@@ -48,7 +48,7 @@ By default it uses key taps only. Everything is configurable.
 
 ## Using the GUI
 
-Double-click `KeepAlive.bat` with **no arguments**.
+Double-click `KeepAlive.bat` with **no arguments**. The GUI starts with no console window: the `.bat` hands off to `KeepAlive.vbs`, which spawns it hidden and exits immediately.
 
 ### Settings panel
 
@@ -182,7 +182,8 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 
 | File | Purpose |
 |---|---|
-| `KeepAlive.bat` | Launcher. No arguments -> GUI; any argument -> CLI |
+| `KeepAlive.bat` | Launcher. No arguments -> GUI (via the silent `.vbs`); any argument -> CLI |
+| `KeepAlive.vbs` | Silent GUI launcher - starts the GUI with no console window at all; used by the `.bat` and the startup shortcut |
 | `KeepAliveUI.ps1` | WinForms GUI (settings, live status, tray, diagnostics, persistence) |
 | `KeepAlive.ps1` | CLI with full help, validation, exit codes |
 | `KeepAliveEngine.ps1` | Shared engine: cycle state machine, power requests, idle detection, app awareness, schedule windows, battery rules, single-instance, dry-run |
