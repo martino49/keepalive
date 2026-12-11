@@ -171,7 +171,8 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 - **Auto-start**: `-AutoStart` or the GUI checkbox creates a shortcut in the shell:startup folder. At logon it starts the engine automatically (with the last-used schedule from `KeepAlive.settings.json`) and parks the window in the tray - no interaction needed. It is restart-proof: every launch restores the shortcut if it goes missing, so a reboot brings KeepAlive back on its own. Set `KEEPALIVE_NO_ONBOARDING=1` in that shortcut's environment, or run once manually, to skip the first-run dialog.
 - **Wake/resume**: after sleep the engine re-claims its power request (when the battery rules still allow it) and logs the recovery, so a lid-close or forced sleep does not leave the PC unprotected.
 - **Deadlines**: `-RunFor` / `-RunUntil` runs warn 5 minutes before they end, then finish with a one-line recap (time awake, input actions, REST windows). The GUI also toasts the recap from the tray.
-- **Diagnostics**: `-Diagnose` (CLI) or the **Diagnose** button (GUI) prints the active power scheme, the sleep-after timeouts on AC and battery, and who currently holds power requests - note that `powercfg /requests` needs admin, so re-run elevated to see that part.
+- **Sleep timeout vs REST**: because the power request is released during REST, Windows' own sleep-after timer can beat it. At start (and in `-Diagnose`) KeepAlive compares the timer to your REST window on the current power source, prints a verdict, and gives the exact admin command to raise it - e.g. `powercfg /change standby-timeout-dc 6` when a 4-minute REST faces a 3-minute battery timeout.
+- **Diagnostics**: `-Diagnose` (CLI) or the **Diagnose** button (GUI) prints the active power scheme, the sleep-after timeouts on AC and battery, the REST verdict, and who currently holds power requests - note that `powercfg /requests` needs admin, so re-run elevated to see that part.
 - **Logging**: both frontends append to `KeepAlive.log` next to the scripts - start time, phase transitions, stop time, action counts.
 - **Single instance**: a second launch never double-taps. The GUI focuses the running window; the CLI prints "already running" and exits `2`.
 
@@ -185,7 +186,7 @@ KeepAlive.bat -NoAutoStart                           # stop running at logon
 | `KeepAliveUI.ps1` | WinForms GUI (settings, live status, tray, diagnostics, persistence) |
 | `KeepAlive.ps1` | CLI with full help, validation, exit codes |
 | `KeepAliveEngine.ps1` | Shared engine: cycle state machine, power requests, idle detection, app awareness, schedule windows, battery rules, single-instance, dry-run |
-| `test-engine.ps1` | Engine test harness (67 checks, no side effects - safe to run anytime) |
+| `test-engine.ps1` | Engine test harness (80 checks, no side effects - safe to run anytime) |
 | `gui-smoke.ps1` | GUI flow smoke test |
 | `KeepAlive.log` | Session history (created at runtime; gitignored) |
 | `KeepAlive.settings.json` | GUI settings, shared with the CLI (created at runtime; gitignored) |
@@ -224,6 +225,9 @@ Add the process name to the no-tap list, or tick **Pause in fullscreen**. Both p
 
 **Does it come back after a restart?**
 Yes, as long as **Start with Windows** is on (the new default). The startup shortcut restarts the engine at logon with your saved settings and parks it in the tray. Nothing is pressed until that logon happens - the tool only starts when your session does.
+
+**My PC still slept during the "REST" window.**
+Windows' own sleep timer can fire while REST releases the power request. `KeepAlive.bat -Diagnose` shows both timers and a verdict; raise the shorter one above your REST length with the printed command (run as admin), for example `powercfg /change standby-timeout-dc 6`.
 
 **My laptop got hot / drained.**
 Use `-BatteryMode pause-on-battery` or `require-ac`. Power requests also keep the *display* on - that is the setting's purpose, and exactly what you asked for by running the tool.

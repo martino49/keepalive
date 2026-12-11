@@ -434,8 +434,85 @@ function Convert-KASecondsToSpan([double]$Seconds) {
     return '{0:mm\:ss}' -f $ts
 }
 
+function Format-KASleepTime($Minutes) {
+    if ($null -eq $Minutes) { return 'unknown' }
+    if ($Minutes -le 0) { return 'never' }
+    if ($Minutes -ge 1) { return ('{0:0.##} min' -f $Minutes) }
+    return ('{0:0} sec' -f ($Minutes * 60))
+}
+
+# ---------------- sleep timeout vs REST window ----------------
+# KeepAlive releases its power request during REST, so if Windows' own
+# sleep-after timeout is shorter than the REST phase the PC can sleep
+# mid-REST - exactly what the tool is supposed to prevent. These readers
+# make that visible and fixable (powercfg needs admin; the tool stays
+# no-admin and tells the user the exact command instead).
+#
+# Sleep-after timeouts in minutes (0 = never sleep, $null = unreadable).
+# powercfg /q prints data even when it exits 1, so the data decides, not the code.
+function Get-KASleepTimeouts {
+    $result = @{ AcMinutes = $null; DcMinutes = $null }
+    try {
+        $raw = & powercfg /q SCHEME_CURRENT SUB_SLEEP 2>$null
+        if ($raw) {
+            $arr = @($raw)
+            $idx = -1
+            for ($i = 0; $i -lt $arr.Count; $i++) {
+                if ($arr[$i] -match '29f6c1db-86da-48c5-9fdb-f2b67b1f44da') { $idx = $i; break }
+            }
+            if ($idx -ge 0) {
+                $hex = @()
+                for ($i = $idx + 1; $i -lt $arr.Count -and $i -le $idx + 14; $i++) {
+                    if ($arr[$i] -match '([0-9a-fA-F]{2}-){4}') { break } # next setting block
+                    if ($arr[$i] -match 'Minimum|Maximum|increment|units') { continue } # not the current values
+                    foreach ($m in [regex]::Matches($arr[$i], '0x[0-9a-fA-F]+')) { $hex += $m.Value }
+                }
+                if ($hex.Count -ge 1) { $result.AcMinutes = [Convert]::ToInt64($hex[0].Substring(2), 16) / 60.0 }
+                if ($hex.Count -ge 2) { $result.DcMinutes = [Convert]::ToInt64($hex[1].Substring(2), 16) / 60.0 }
+            }
+        }
+    } catch { }
+    return $result
+}
+
+# Pure decision: is a REST window safe against a sleep timeout?
+# Unknown timeout = do not nag. Timeout 0 = never sleep. No REST window = safe.
+function Test-KARestWindowSafe {
+    param($RestMinutes, $TimeoutMinutes)
+    if ($null -eq $TimeoutMinutes) { return $true }
+    if ($TimeoutMinutes -le 0) { return $true }
+    if ($RestMinutes -le 0) { return $true }
+    return ($TimeoutMinutes -ge $RestMinutes)
+}
+
+# Advice lines for the current power source when Windows can still sleep
+# mid-REST (timeout shorter than the REST phase). Empty = nothing to fix.
+function Get-KASleepTimeoutWarning {
+    param($Cfg)
+    $lines = @()
+    if (-not $Cfg) { return $lines }
+    $rest = [double]$Cfg.RestMinutes
+    if ($Cfg.ActiveMinutes -le 0) { return $lines } # never-rest: request held the whole time
+
+    $to = Get-KASleepTimeouts
+    $src = Get-KAPowerSource
+    $wantAc = ($src -eq 'unknown' -or $src -eq 'ac')
+    $wantDc = ($src -eq 'unknown' -or $src -eq 'battery')
+    $suggest = [int][Math]::Ceiling($rest) + 2
+
+    if ($wantAc -and -not (Test-KARestWindowSafe -RestMinutes $rest -TimeoutMinutes $to.AcMinutes)) {
+        $lines += "Windows can sleep during REST: sleeps after $(Format-KASleepTime $to.AcMinutes) on AC, REST is $rest min"
+        $lines += "Fix it (run as admin):  powercfg /change standby-timeout-ac $suggest"
+    }
+    if ($wantDc -and -not (Test-KARestWindowSafe -RestMinutes $rest -TimeoutMinutes $to.DcMinutes)) {
+        $lines += "Windows can sleep during REST: sleeps after $(Format-KASleepTime $to.DcMinutes) on battery, REST is $rest min"
+        $lines += "Fix it (run as admin):  powercfg /change standby-timeout-dc $suggest"
+    }
+    return $lines
+}
+
 function Get-KAPowerDiagnostics {
-    param($State = $null)
+    param($State = $null, [double]$RestMinutes = 4)
 
     $lines = @()
     $lines += 'KeepAlive power diagnostics'
@@ -450,41 +527,25 @@ function Get-KAPowerDiagnostics {
     } catch { }
     $lines += if ($scheme) { "Active power scheme: $scheme" } else { 'Active power scheme: powercfg unavailable' }
 
-    # sleep-after setting (GUID is language-independent; labels get localized)
-    $sleepAc = $null; $sleepDc = $null
-    try {
-        $q = & powercfg /q SCHEME_CURRENT SUB_SLEEP 2>$null
-        if ($q) {
-            $arr = @($q)
-            $idx = -1
-            for ($i = 0; $i -lt $arr.Count; $i++) {
-                if ($arr[$i] -match '29f6c1db-86da-48c5-9fdb-f2b67b1f44da') { $idx = $i; break }
-            }
-            if ($idx -ge 0) {
-                $hex = @()
-                for ($i = $idx + 1; $i -lt $arr.Count -and $i -le $idx + 14; $i++) {
-                    if ($arr[$i] -match '([0-9a-fA-F]{2}-){4}') { break } # next setting block
-                    # Min/Max/increment/units carry no user setting; the two
-                    # 'Current ... Power Setting Index' lines do (AC first, DC second)
-                    if ($arr[$i] -match 'Minimum|Maximum|increment|units') { continue }
-                    foreach ($m in [regex]::Matches($arr[$i], '0x[0-9a-fA-F]+')) {
-                        $hex += $m.Value
-                    }
-                }
-                if ($hex.Count -ge 1 -and $hex[0] -match '^0x') { $sleepAc = [Convert]::ToInt64($hex[0].Substring(2), 16) }
-                if ($hex.Count -ge 2 -and $hex[1] -match '^0x') { $sleepDc = [Convert]::ToInt64($hex[1].Substring(2), 16) }
-            }
+    # sleep-after setting (shared reader, language-independent GUID match)
+    $to = Get-KASleepTimeouts
+    $restForVerdict = if ($State -and $State.Cfg) { [double]$State.Cfg.RestMinutes } else { [double]$RestMinutes }
+    $lines += if ($null -ne $to.AcMinutes) { "Sleep after (on AC): $(Convert-KASecondsToSpan ($to.AcMinutes * 60))" } else { 'Sleep after (on AC): could not read' }
+    $lines += if ($null -ne $to.DcMinutes) { "Sleep after (on battery): $(Convert-KASecondsToSpan ($to.DcMinutes * 60))" } else { 'Sleep after (on battery): could not read' }
+
+    # verdict: can Windows still sleep during a REST window?
+    $safeAc = Test-KARestWindowSafe -RestMinutes $restForVerdict -TimeoutMinutes $to.AcMinutes
+    $safeDc = Test-KARestWindowSafe -RestMinutes $restForVerdict -TimeoutMinutes $to.DcMinutes
+    if ($safeAc -and $safeDc) {
+        $lines += "Verdict: a $restForVerdict min REST window is safe here."
+    } else {
+        if (-not $safeAc) {
+            $lines += "Verdict: on AC Windows sleeps after $(Format-KASleepTime $to.AcMinutes) - the PC can sleep mid-REST on AC."
         }
-    } catch { }
-    if ($null -ne $sleepAc) {
-        $lines += "Sleep after (on AC): $(Convert-KASecondsToSpan $sleepAc)"
-    } else {
-        $lines += 'Sleep after (on AC): could not read'
-    }
-    if ($null -ne $sleepDc) {
-        $lines += "Sleep after (on battery): $(Convert-KASecondsToSpan $sleepDc)"
-    } else {
-        $lines += 'Sleep after (on battery): could not read'
+        if (-not $safeDc) {
+            $lines += "Verdict: on battery Windows sleeps after $(Format-KASleepTime $to.DcMinutes) - the PC can sleep mid-REST on battery."
+        }
+        $lines += "Fix it (run as admin):  powercfg /change standby-timeout-ac $([int][Math]::Ceiling($restForVerdict) + 2)   powercfg /change standby-timeout-dc $([int][Math]::Ceiling($restForVerdict) + 2)"
     }
 
     $reqs = ''

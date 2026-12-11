@@ -16,7 +16,7 @@ README documents what the tool does today. This file documents everything that i
 | Diagnostics | -Diagnose: active scheme, sleep-after timeouts (AC/battery), live powercfg /requests, plus the KeepAlive claim state. admin-only parts are called out |
 | Trust | Dry-run, single instance, session log, first-run onboarding, exit codes |
 | Frontends | WinForms GUI (settings, live status, diagnostics line, tray, dynamic icon), CLI with full help |
-| Ops | Auto-start shortcut (logon starts the engine, restart-safe), wake/resume power re-claim, shared settings file, test harnesses (67 + 4 checks) |
+| Ops | Auto-start shortcut (logon starts the engine, restart-safe), wake/resume power re-claim, sleep-timeout vs REST warnings with admin fix commands, shared settings file, test harnesses (80 + 4 checks) |
 
 ## Planned backlog
 
@@ -70,6 +70,7 @@ README documents what the tool does today. This file documents everything that i
 | Keyboard/macro sending to apps (typing text, clicks) | The whole selling point is that the input is inert; writing text would break that |
 | Machine-learning idle prediction | The idle threshold already solves the real problem with one number |
 | Running as a Windows service or scheduled task | Per-user startup shortcut is the right altitude for this tool |
+| Automatically raising Windows sleep timeouts (powercfg /change) | Needs admin, which breaks the tool's no-admin-rights promise; instead it warns with the exact command and shows a verdict in `-Diagnose` |
 
 ## Contributing notes
 

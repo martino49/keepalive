@@ -214,6 +214,8 @@ if ($From -and $Until) {
 }
 if ($state.StopAt) { Write-Host "KeepAlive: run window ends at $($state.StopAt.ToString('HH:mm:ss'))" }
 if ($BatteryMode -ne 'ignore') { Write-Host "KeepAlive: battery mode '$BatteryMode' (power source: $(Get-KAPowerSource))" }
+$sleepWarn = Get-KASleepTimeoutWarning $state.Cfg
+if ($sleepWarn.Count) { foreach ($w in $sleepWarn) { Write-Host "KeepAlive: $w" -ForegroundColor DarkYellow } }
 if ($whileProcesses.Count) { Write-Host "KeepAlive: waits for ($($whileProcesses -join ', ')), keeps awake while they run" }
 if ($untilProcessGone.Count) { Write-Host "KeepAlive: stops when ($($untilProcessGone -join ', ')) exits" }
 if ($DryRun) { Write-Host 'KeepAlive: DRY RUN - nothing will be pressed or claimed' }
@@ -240,6 +242,7 @@ if (-not $DryRun) { $null = New-KAMutex }
 
 if (-not $DryRun) {
     Write-KASessionLog "start (pid $PID): $mechanism, $plan$(if ($From -and $Until) { ", window $From-$Until$daysText" })$(if ($state.StopAt) { ", ends $($state.StopAt.ToString('HH:mm'))" })$(if ($whileProcesses.Count) { ", while $($whileProcesses -join ',')" })$(if ($untilProcessGone.Count) { ", until $($untilProcessGone -join ',') exits" })"
+    if ($sleepWarn.Count) { Write-KASessionLog 'warning: Windows sleep timeout is shorter than the REST window - the PC can sleep mid-REST' }
 }
 
 try {

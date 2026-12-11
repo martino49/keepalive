@@ -229,6 +229,36 @@ Check 'stops when the watched process is gone' ($stU.Phase -eq 'STOPPED')
 Check 'stop reports Ended' ($outU.Ended -eq $true)
 Check 'stop names the process' (($outU.Events -join '|') -like '*watched process(es) gone (ping)*')
 
+Write-Host '== tier 5: sleep timeout vs REST window =='
+Check 'equal timeout is safe' (Test-KARestWindowSafe -RestMinutes 4 -TimeoutMinutes 4)
+Check 'longer timeout is safe' (Test-KARestWindowSafe -RestMinutes 4 -TimeoutMinutes 10)
+Check 'shorter timeout is not safe' (-not (Test-KARestWindowSafe -RestMinutes 4 -TimeoutMinutes 3))
+Check 'never-sleep timeout is safe' (Test-KARestWindowSafe -RestMinutes 4 -TimeoutMinutes 0)
+Check 'unknown timeout does not nag' (Test-KARestWindowSafe -RestMinutes 4 -TimeoutMinutes $null)
+Check 'never-rest needs no window' (Test-KARestWindowSafe -RestMinutes 0 -TimeoutMinutes 1)
+
+$sleepTo = Get-KASleepTimeouts
+Check 'sleep timeouts readable or null' (($null -eq $sleepTo.AcMinutes -and $null -eq $sleepTo.DcMinutes) -or (($null -ne $sleepTo.AcMinutes -and $sleepTo.AcMinutes -ge 0) -and ($null -ne $sleepTo.DcMinutes -and $sleepTo.DcMinutes -ge 0)))
+
+$srcNow = Get-KAPowerSource
+$warnLines = Get-KASleepTimeoutWarning @{ ActiveMinutes = 60; RestMinutes = 999 }
+$warnText = ($warnLines -join '|')
+if ($srcNow -eq 'ac') {
+    Check 'long REST warns on AC' ($warnText -like '*on AC*')
+    Check 'warning names the AC fix' ($warnText -like '*powercfg /change standby-timeout-ac*')
+} elseif ($srcNow -eq 'battery') {
+    Check 'long REST warns on battery' ($warnText -like '*on battery*')
+    Check 'warning names the battery fix' ($warnText -like '*powercfg /change standby-timeout-dc*')
+} else {
+    Check 'unknown source warns on both' ($warnText -like '*on AC*' -and $warnText -like '*on battery*')
+}
+Check 'never-rest raises no warning' ((Get-KASleepTimeoutWarning @{ ActiveMinutes = 0; RestMinutes = 999 }).Count -eq 0)
+Check 'no cfg raises no warning' ((Get-KASleepTimeoutWarning $null).Count -eq 0)
+
+$diag3 = Get-KAPowerDiagnostics -State $null
+Check 'diagnose states a verdict' (($diag3 -join '|') -like '*Verdict:*')
+Check 'diagnose names the fix when unsafe' (($diag3 -join '|') -like '*powercfg /change standby-timeout-*' -or ($diag3 -join '|') -like '*Verdict: a 4 min REST window is safe*')
+
 Write-Host "RESULT: $pass passed, $fail failed"
 if ($fail -gt 0) { exit 1 }
 exit 0

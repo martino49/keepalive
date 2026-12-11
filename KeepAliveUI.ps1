@@ -719,6 +719,7 @@ function Start-KeepAlive {
     if ($cfg.From -and $cfg.Until) { Write-Log "Schedule $($cfg.From)-$($cfg.Until)$(if ($cfg.Days.Count) { " on $($cfg.Days -join ', ')" })" }
     if ($script:State.StopAt) { Write-Log "Run window ends $($script:State.StopAt.ToString('HH:mm'))" }
 if ($cfg.BatteryMode -ne 'ignore') { Write-Log "Battery mode $($cfg.BatteryMode)" }
+foreach ($w in (Get-KASleepTimeoutWarning @{ ActiveMinutes = $cfg.Active; RestMinutes = $cfg.Rest })) { Write-Log $w }
 if ($cfg.WhileProcess.Count) { Write-Log "Waits for $($cfg.WhileProcess -join ', '), stays awake while they run" }
 if ($cfg.UntilProcessGone.Count) { Write-Log "Stops when $($cfg.UntilProcessGone -join ', ') exits" }
 if ($chkDryRun.Checked) { Write-Log 'DRY RUN - nothing is pressed or claimed' }
